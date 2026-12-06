@@ -18,7 +18,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Calls TerminationRanks and UnsatisfiableRecursives on authored graphs; exact ranks distinguish a leaf, an owner-or-leaf union and indirect required paths, while escape-free cycles remain rejected.
 // @evidence contracts/testing.md#independent-expectations A leaf needs one construction round, its union owner two and wrappers three. These literal ranks follow from the graph, not generated output. Reversed input must produce identical maps.
-// @evidence contracts/testing.md#distinguishing-cases Includes empty input, nil entries, object and tuple cycles, nullable and container escapes, and a nonrecursive tuple holding a recursive object.
+// @evidence contracts/testing.md#distinguishing-cases Includes empty input, nil entries, object and tuple cycles, nullable and container escapes, a nonrecursive tuple holding a recursive object, and unflagged object bridges that reach a recursive tuple.
 // @evidence contracts/testing.md#execution-ownership The same-package native Go runner invokes the analysis on in-memory metadata, with no compiler fixture or subprocess.
 func TestRandomJoinerTerminationRanks(t *testing.T) {
   leaf := nativemetadata.MetadataObjectType_create(nativemetadata.MetadataObjectType{Name: "Leaf"})
@@ -71,6 +71,16 @@ func TestRandomJoinerTerminationRanks(t *testing.T) {
   if !RandomJoiner.IsRecursiveTuple(tuple) || RandomJoiner.IsRecursiveTuple(nil) ||
     RandomJoiner.IsRecursiveTuple(&nativemetadata.MetadataTupleType{Elements: []*nativemetadata.MetadataSchema{randomJoinerGuardAtomic("string")}}) {
     t.Fatal("tuple recursion must include nested owners but not primitive or absent tuples")
+  }
+  bridge := nativemetadata.MetadataObjectType_create(nativemetadata.MetadataObjectType{
+    Name: "Bridge", Properties: property(randomJoinerGuardTuple(stuckTuple)),
+  })
+  nested := nativemetadata.MetadataObjectType_create(nativemetadata.MetadataObjectType{
+    Name: "Nested", Properties: property(randomJoinerGuardObject(bridge)),
+  })
+  if !RandomJoiner.IsRecursiveObject(bridge) || !RandomJoiner.IsRecursiveObject(nested) ||
+    RandomJoiner.IsRecursiveObject(leaf) || RandomJoiner.IsRecursiveObject(nil) {
+    t.Fatal("unflagged object bridges must retain recursion through their tuple members")
   }
   emptyObjects, emptyTuples := RandomJoiner.TerminationRanks(nil, nil)
   if len(emptyObjects) != 0 || len(emptyTuples) != 0 {

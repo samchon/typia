@@ -194,6 +194,12 @@ func (randomJoinerNamespace) IsRecursiveTuple(tuple *nativemetadata.MetadataTupl
   return randomJoiner_is_recursive_tuple_type(tuple, map[*nativemetadata.MetadataSchema]bool{})
 }
 
+// IsRecursiveObject also follows properties across container boundaries, where
+// metadata can mark the container recursive without marking the object.
+func (randomJoinerNamespace) IsRecursiveObject(object *nativemetadata.MetadataObjectType) bool {
+  return randomJoiner_is_recursive_object_type(object, map[*nativemetadata.MetadataSchema]bool{})
+}
+
 func (randomJoinerNamespace) IsRecursiveArray(array *nativemetadata.MetadataArrayType) bool {
   return randomJoiner_is_recursive_array_type(
     array,
@@ -670,6 +676,23 @@ func randomJoiner_is_recursive_tuple_type(
   return false
 }
 
+func randomJoiner_is_recursive_object_type(
+  object *nativemetadata.MetadataObjectType,
+  visited map[*nativemetadata.MetadataSchema]bool,
+) bool {
+  if object == nil {
+    return false
+  } else if object.Recursive {
+    return true
+  }
+  for _, property := range object.Properties {
+    if randomJoiner_is_recursive_metadata(property.Value, visited) {
+      return true
+    }
+  }
+  return false
+}
+
 func randomJoiner_is_recursive_metadata(
   meta *nativemetadata.MetadataSchema,
   visited map[*nativemetadata.MetadataSchema]bool,
@@ -705,7 +728,7 @@ func randomJoiner_is_recursive_metadata(
     }
   }
   for _, object := range meta.Objects {
-    if object.Type != nil && object.Type.Recursive {
+    if randomJoiner_is_recursive_object_type(object.Type, visited) {
       return true
     }
   }

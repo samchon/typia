@@ -640,13 +640,14 @@ func randomProgrammer_decode_pick(props randomProgrammer_decodeProps, expression
 // so an indirect required path back to the owner cannot masquerade as a leaf.
 // Primitive and container alternatives retain their existing decoders and guards.
 // Nonrecursive unions and all pre-cutoff choices keep the original lazy picker.
+// Object helpers inherit depth even when their own metadata is not recursive.
 func randomProgrammer_recursion_escape(props randomProgrammer_decodeProps) *shimast.Node {
-  if props.Explore.Function == false || props.Explore.Recursive == false {
+  if props.Explore.Function == false {
     return nil
   }
   recursive := false
   for _, object := range props.Metadata.Objects {
-    if object.Type != nil && object.Type.Recursive {
+    if nativehelpers.RandomJoiner.IsRecursiveObject(object.Type) {
       recursive = true
     }
   }
@@ -910,7 +911,7 @@ func randomProgrammer_decode_tuple(props randomProgrammer_decodeTupleProps) *shi
   f := nativecontext.NodeFactoryOf(props.Context.Emit)
   if props.Tuple.Type.Recursive {
     depth := nativefactories.ExpressionFactory.Number(0, props.Context.Emit)
-    if props.Explore.Recursive {
+    if props.Explore.Function {
       depth = f.NewBinaryExpression(
         nil,
         nativefactories.ExpressionFactory.Number(1, props.Context.Emit),
@@ -918,6 +919,14 @@ func randomProgrammer_decode_tuple(props randomProgrammer_decodeTupleProps) *shi
         f.NewToken(shimast.KindPlusToken),
         f.NewIdentifier("_depth"),
       )
+      if props.Explore.Recursive == false {
+        depth = nativefactories.ExpressionFactory.Conditional(
+          f.NewIdentifier("_recursive"),
+          depth,
+          nativefactories.ExpressionFactory.Number(0, props.Context.Emit),
+          props.Context.Emit,
+        )
+      }
     }
     return f.NewCallExpression(
       f.NewIdentifier(props.Functor.UseLocal(randomProgrammer_prefix_tuple(*props.Tuple.Type.Index))),
