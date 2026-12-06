@@ -191,19 +191,21 @@ func (randomJoinerNamespace) Array(props RandomJoiner_ArrayProps) *shimast.Node 
 // IsRecursiveTuple reports whether a tuple can enter recursion, including an
 // object member whose cycle is not recorded on the tuple itself.
 func (randomJoinerNamespace) IsRecursiveTuple(tuple *nativemetadata.MetadataTupleType) bool {
-  return randomJoiner_is_recursive_tuple_type(tuple, map[*nativemetadata.MetadataSchema]bool{})
+  return randomJoiner_is_recursive_tuple_type(tuple, map[*nativemetadata.MetadataSchema]bool{}, true)
 }
 
 // IsRecursiveObject also follows properties across container boundaries, where
 // metadata can mark the container recursive without marking the object.
+// Union escapes need this deeper walk; array schema hints keep their boundaries.
 func (randomJoinerNamespace) IsRecursiveObject(object *nativemetadata.MetadataObjectType) bool {
-  return randomJoiner_is_recursive_object_type(object, map[*nativemetadata.MetadataSchema]bool{})
+  return randomJoiner_is_recursive_object_type(object, map[*nativemetadata.MetadataSchema]bool{}, true)
 }
 
 func (randomJoinerNamespace) IsRecursiveArray(array *nativemetadata.MetadataArrayType) bool {
   return randomJoiner_is_recursive_array_type(
     array,
     map[*nativemetadata.MetadataSchema]bool{},
+    false,
   )
 }
 
@@ -245,11 +247,12 @@ func (randomJoinerNamespace) HasDirectRecursiveOwnerPathFor(props RandomJoiner_R
 func randomJoiner_is_recursive_array_type(
   array *nativemetadata.MetadataArrayType,
   visited map[*nativemetadata.MetadataSchema]bool,
+  traverseObjects bool,
 ) bool {
   if array == nil {
     return false
   }
-  return array.Recursive || randomJoiner_is_recursive_metadata(array.Value, visited)
+  return array.Recursive || randomJoiner_is_recursive_metadata(array.Value, visited, traverseObjects)
 }
 
 func randomJoiner_requires_recursive_array_guard(
@@ -662,6 +665,7 @@ func randomJoiner_has_recursive_owner_metadata_path(
 func randomJoiner_is_recursive_tuple_type(
   tuple *nativemetadata.MetadataTupleType,
   visited map[*nativemetadata.MetadataSchema]bool,
+  traverseObjects bool,
 ) bool {
   if tuple == nil {
     return false
@@ -669,7 +673,7 @@ func randomJoiner_is_recursive_tuple_type(
     return true
   }
   for _, elem := range tuple.Elements {
-    if randomJoiner_is_recursive_metadata(elem, visited) {
+    if randomJoiner_is_recursive_metadata(elem, visited, traverseObjects) {
       return true
     }
   }
@@ -679,14 +683,17 @@ func randomJoiner_is_recursive_tuple_type(
 func randomJoiner_is_recursive_object_type(
   object *nativemetadata.MetadataObjectType,
   visited map[*nativemetadata.MetadataSchema]bool,
+  traverseObjects bool,
 ) bool {
   if object == nil {
     return false
   } else if object.Recursive {
     return true
+  } else if traverseObjects == false {
+    return false
   }
   for _, property := range object.Properties {
-    if randomJoiner_is_recursive_metadata(property.Value, visited) {
+    if randomJoiner_is_recursive_metadata(property.Value, visited, traverseObjects) {
       return true
     }
   }
@@ -696,6 +703,7 @@ func randomJoiner_is_recursive_object_type(
 func randomJoiner_is_recursive_metadata(
   meta *nativemetadata.MetadataSchema,
   visited map[*nativemetadata.MetadataSchema]bool,
+  traverseObjects bool,
 ) bool {
   if meta == nil {
     return false
@@ -704,42 +712,42 @@ func randomJoiner_is_recursive_metadata(
   }
   visited[meta] = true
   if meta.Escaped != nil &&
-    (randomJoiner_is_recursive_metadata(meta.Escaped.Original, visited) ||
-      randomJoiner_is_recursive_metadata(meta.Escaped.Returns, visited)) {
+    (randomJoiner_is_recursive_metadata(meta.Escaped.Original, visited, traverseObjects) ||
+      randomJoiner_is_recursive_metadata(meta.Escaped.Returns, visited, traverseObjects)) {
     return true
-  } else if randomJoiner_is_recursive_metadata(meta.Rest, visited) {
+  } else if randomJoiner_is_recursive_metadata(meta.Rest, visited, traverseObjects) {
     return true
   }
   for _, alias := range meta.Aliases {
     if alias.Type != nil &&
       (alias.Type.Recursive ||
-        randomJoiner_is_recursive_metadata(alias.Type.Value, visited)) {
+        randomJoiner_is_recursive_metadata(alias.Type.Value, visited, traverseObjects)) {
       return true
     }
   }
   for _, array := range meta.Arrays {
-    if randomJoiner_is_recursive_array_type(array.Type, visited) {
+    if randomJoiner_is_recursive_array_type(array.Type, visited, traverseObjects) {
       return true
     }
   }
   for _, tuple := range meta.Tuples {
-    if randomJoiner_is_recursive_tuple_type(tuple.Type, visited) {
+    if randomJoiner_is_recursive_tuple_type(tuple.Type, visited, traverseObjects) {
       return true
     }
   }
   for _, object := range meta.Objects {
-    if randomJoiner_is_recursive_object_type(object.Type, visited) {
+    if randomJoiner_is_recursive_object_type(object.Type, visited, traverseObjects) {
       return true
     }
   }
   for _, set := range meta.Sets {
-    if randomJoiner_is_recursive_metadata(set.Value, visited) {
+    if randomJoiner_is_recursive_metadata(set.Value, visited, traverseObjects) {
       return true
     }
   }
   for _, entry := range meta.Maps {
-    if randomJoiner_is_recursive_metadata(entry.Key, visited) ||
-      randomJoiner_is_recursive_metadata(entry.Value, visited) {
+    if randomJoiner_is_recursive_metadata(entry.Key, visited, traverseObjects) ||
+      randomJoiner_is_recursive_metadata(entry.Value, visited, traverseObjects) {
       return true
     }
   }

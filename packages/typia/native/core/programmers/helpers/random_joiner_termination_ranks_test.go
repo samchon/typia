@@ -18,7 +18,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Calls TerminationRanks and UnsatisfiableRecursives on authored graphs; exact ranks distinguish a leaf, an owner-or-leaf union and indirect required paths, while escape-free cycles remain rejected.
 // @evidence contracts/testing.md#independent-expectations A leaf needs one construction round, its union owner two and wrappers three. These literal ranks follow from the graph, not generated output. Reversed input must produce identical maps.
-// @evidence contracts/testing.md#distinguishing-cases Includes empty input, nil entries, object and tuple cycles, nullable and container escapes, a nonrecursive tuple holding a recursive object, and unflagged object bridges that reach a recursive tuple.
+// @evidence contracts/testing.md#distinguishing-cases Includes empty input, nil entries, object and tuple cycles, nullable and container escapes, a nonrecursive tuple holding a recursive object, and unflagged object bridges that reach a recursive tuple. Array schema hints retain the original boundary at unflagged objects.
 // @evidence contracts/testing.md#execution-ownership The same-package native Go runner invokes the analysis on in-memory metadata, with no compiler fixture or subprocess.
 func TestRandomJoinerTerminationRanks(t *testing.T) {
   leaf := nativemetadata.MetadataObjectType_create(nativemetadata.MetadataObjectType{Name: "Leaf"})
@@ -81,6 +81,10 @@ func TestRandomJoinerTerminationRanks(t *testing.T) {
   if !RandomJoiner.IsRecursiveObject(bridge) || !RandomJoiner.IsRecursiveObject(nested) ||
     RandomJoiner.IsRecursiveObject(leaf) || RandomJoiner.IsRecursiveObject(nil) {
     t.Fatal("unflagged object bridges must retain recursion through their tuple members")
+  }
+  if RandomJoiner.IsRecursiveArray(randomJoinerGuardArray(randomJoinerGuardObject(bridge), false)) ||
+    !RandomJoiner.IsRecursiveArray(randomJoinerGuardArray(randomJoinerGuardObject(owner), false)) {
+    t.Fatal("array schema hints must keep their original object boundaries")
   }
   emptyObjects, emptyTuples := RandomJoiner.TerminationRanks(nil, nil)
   if len(emptyObjects) != 0 || len(emptyTuples) != 0 {
