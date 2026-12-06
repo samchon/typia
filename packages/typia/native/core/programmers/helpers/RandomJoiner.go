@@ -17,9 +17,8 @@ var RandomJoiner = randomJoinerNamespace{}
 
 // RandomJoiner_RECURSION_CUTOFF is the `_depth` past which a recursive draw
 // stops descending: a recursive array empties, and a recursive leaf with a
-// nullable or optional escape takes it. One constant because one number decides
-// both -- a recursive value that stopped at two different depths depending on
-// which escape it happened to own would make a depth bound unstatable.
+// nullable, optional or finite-union escape takes it. The same constant governs
+// every escape so recursive draws have one depth policy.
 const RandomJoiner_RECURSION_CUTOFF = 5
 
 // RandomJoiner_Decoder is the callback that generates the random expression of
@@ -189,6 +188,12 @@ func (randomJoinerNamespace) Array(props RandomJoiner_ArrayProps) *shimast.Node 
   )
 }
 
+// IsRecursiveTuple reports whether a tuple can enter recursion, including an
+// object member whose cycle is not recorded on the tuple itself.
+func (randomJoinerNamespace) IsRecursiveTuple(tuple *nativemetadata.MetadataTupleType) bool {
+  return randomJoiner_is_recursive_tuple_type(tuple, map[*nativemetadata.MetadataSchema]bool{})
+}
+
 func (randomJoinerNamespace) IsRecursiveArray(array *nativemetadata.MetadataArrayType) bool {
   return randomJoiner_is_recursive_array_type(
     array,
@@ -335,68 +340,61 @@ func (randomJoinerNamespace) UnsatisfiableRecursives(
   objects []*nativemetadata.MetadataObjectType,
   tuples []*nativemetadata.MetadataTupleType,
 ) (map[*nativemetadata.MetadataObjectType]bool, map[*nativemetadata.MetadataTupleType]bool) {
-  objectSet := map[*nativemetadata.MetadataObjectType]bool{}
-  for _, object := range objects {
-    if object != nil {
-      objectSet[object] = true
-    }
-  }
-  tupleSet := map[*nativemetadata.MetadataTupleType]bool{}
-  for _, tuple := range tuples {
-    if tuple != nil {
-      tupleSet[tuple] = true
-    }
-  }
-  knownObjects, knownTuples := randomJoiner_terminable_fixpoint(objectSet, tupleSet)
+  knownObjects, knownTuples := RandomJoiner.TerminationRanks(objects, tuples)
   unsatisfiableObjects := map[*nativemetadata.MetadataObjectType]bool{}
-  for object := range objectSet {
-    if knownObjects[object] == false {
+  for _, object := range objects {
+    if object != nil && knownObjects[object] == 0 {
       unsatisfiableObjects[object] = true
     }
   }
   unsatisfiableTuples := map[*nativemetadata.MetadataTupleType]bool{}
-  for tuple := range tupleSet {
-    if knownTuples[tuple] == false {
+  for _, tuple := range tuples {
+    if tuple != nil && knownTuples[tuple] == 0 {
       unsatisfiableTuples[tuple] = true
     }
   }
   return unsatisfiableObjects, unsatisfiableTuples
 }
 
-// randomJoiner_terminable_fixpoint marks every object/tuple that has a finite
-// inhabitant, growing the known set until it stabilizes (monotone least fixpoint,
-// so the result is independent of iteration order).
-func randomJoiner_terminable_fixpoint(
-  objects map[*nativemetadata.MetadataObjectType]bool,
-  tuples map[*nativemetadata.MetadataTupleType]bool,
-) (map[*nativemetadata.MetadataObjectType]bool, map[*nativemetadata.MetadataTupleType]bool) {
-  knownObjects := map[*nativemetadata.MetadataObjectType]bool{}
-  knownTuples := map[*nativemetadata.MetadataTupleType]bool{}
-  for {
-    changed := false
-    for object := range objects {
-      if knownObjects[object] == false && randomJoiner_object_terminable(object, knownObjects, knownTuples) {
-        knownObjects[object] = true
-        changed = true
+// TerminationRanks assigns each object and tuple its first finite-construction
+// round. Zero means no finite inhabitant was found. A round only uses types
+// from earlier rounds, so selecting lower-ranked union members cannot cycle.
+// Containers, null and omission retain the existing terminating-edge rules.
+func (randomJoinerNamespace) TerminationRanks(
+  objects []*nativemetadata.MetadataObjectType,
+  tuples []*nativemetadata.MetadataTupleType,
+) (map[*nativemetadata.MetadataObjectType]int, map[*nativemetadata.MetadataTupleType]int) {
+  knownObjects := map[*nativemetadata.MetadataObjectType]int{}
+  knownTuples := map[*nativemetadata.MetadataTupleType]int{}
+  for rank := 1; ; rank++ {
+    nextObjects := []*nativemetadata.MetadataObjectType{}
+    nextTuples := []*nativemetadata.MetadataTupleType{}
+    for _, object := range objects {
+      if object != nil && knownObjects[object] == 0 && randomJoiner_object_terminable(object, knownObjects, knownTuples) {
+        nextObjects = append(nextObjects, object)
       }
     }
-    for tuple := range tuples {
-      if knownTuples[tuple] == false && randomJoiner_tuple_terminable(tuple, knownObjects, knownTuples) {
-        knownTuples[tuple] = true
-        changed = true
+    for _, tuple := range tuples {
+      if tuple != nil && knownTuples[tuple] == 0 && randomJoiner_tuple_terminable(tuple, knownObjects, knownTuples) {
+        nextTuples = append(nextTuples, tuple)
       }
     }
-    if changed == false {
-      break
+    if len(nextObjects) == 0 && len(nextTuples) == 0 {
+      return knownObjects, knownTuples
+    }
+    for _, object := range nextObjects {
+      knownObjects[object] = rank
+    }
+    for _, tuple := range nextTuples {
+      knownTuples[tuple] = rank
     }
   }
-  return knownObjects, knownTuples
 }
 
 func randomJoiner_object_terminable(
   object *nativemetadata.MetadataObjectType,
-  knownObjects map[*nativemetadata.MetadataObjectType]bool,
-  knownTuples map[*nativemetadata.MetadataTupleType]bool,
+  knownObjects map[*nativemetadata.MetadataObjectType]int,
+  knownTuples map[*nativemetadata.MetadataTupleType]int,
 ) bool {
   for _, property := range object.Properties {
     if property.Value == nil {
@@ -414,8 +412,8 @@ func randomJoiner_object_terminable(
 
 func randomJoiner_tuple_terminable(
   tuple *nativemetadata.MetadataTupleType,
-  knownObjects map[*nativemetadata.MetadataObjectType]bool,
-  knownTuples map[*nativemetadata.MetadataTupleType]bool,
+  knownObjects map[*nativemetadata.MetadataObjectType]int,
+  knownTuples map[*nativemetadata.MetadataTupleType]int,
 ) bool {
   for _, elem := range tuple.Elements {
     if elem == nil {
@@ -433,8 +431,8 @@ func randomJoiner_tuple_terminable(
 
 func randomJoiner_schema_terminable(
   meta *nativemetadata.MetadataSchema,
-  knownObjects map[*nativemetadata.MetadataObjectType]bool,
-  knownTuples map[*nativemetadata.MetadataTupleType]bool,
+  knownObjects map[*nativemetadata.MetadataObjectType]int,
+  knownTuples map[*nativemetadata.MetadataTupleType]int,
   visited map[*nativemetadata.MetadataSchema]bool,
 ) bool {
   if meta == nil {
@@ -461,12 +459,12 @@ func randomJoiner_schema_terminable(
     }
   }
   for _, object := range meta.Objects {
-    if object.Type != nil && knownObjects[object.Type] {
+    if object.Type != nil && knownObjects[object.Type] > 0 {
       return true
     }
   }
   for _, tuple := range meta.Tuples {
-    if tuple.Type != nil && knownTuples[tuple.Type] {
+    if tuple.Type != nil && knownTuples[tuple.Type] > 0 {
       return true
     }
   }
