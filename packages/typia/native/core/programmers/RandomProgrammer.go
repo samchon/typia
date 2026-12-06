@@ -348,14 +348,33 @@ func randomProgrammer_write_object_functions(props struct {
           OptionalProperty: func(metadata *schemametadata.MetadataSchema) bool {
             return nativehelpers.OptionPredicator.ExactOptionalProperty(props.Context, metadata)
           },
-          Optional: func() *shimast.Node {
-            return f.NewCallExpression(
+          Optional: func(metadata *schemametadata.MetadataSchema) *shimast.Node {
+            condition := f.NewCallExpression(
               randomProgrammer_coalesce(props.Context, "boolean", "randomBoolean"),
               nil,
               nil,
               nil,
               shimast.NodeFlagsNone,
             )
+            // Strict optional inclusion removes the undefined escape from the
+            // value decoder, so omission must enforce that escape instead.
+            if nativehelpers.OptionPredicator.StrictOptionalUndefined(props.Context, metadata) &&
+              !metadata.Nullable && randomProgrammer_has_recursive_alternative(metadata) {
+              return f.NewBinaryExpression(
+                nil,
+                f.NewBinaryExpression(
+                  nil,
+                  nativefactories.ExpressionFactory.Number(nativehelpers.RandomJoiner_RECURSION_CUTOFF, props.Context.Emit),
+                  nil,
+                  f.NewToken(shimast.KindGreaterThanEqualsToken),
+                  f.NewIdentifier("_depth"),
+                ),
+                nil,
+                f.NewToken(shimast.KindAmpersandAmpersandToken),
+                condition,
+              )
+            }
+            return condition
           },
           Object: object,
           Emit:   props.Context.Emit,
@@ -645,18 +664,7 @@ func randomProgrammer_recursion_escape(props randomProgrammer_decodeProps) *shim
   if props.Explore.Function == false {
     return nil
   }
-  recursive := false
-  for _, object := range props.Metadata.Objects {
-    if nativehelpers.RandomJoiner.IsRecursiveObject(object.Type) {
-      recursive = true
-    }
-  }
-  for _, tuple := range props.Metadata.Tuples {
-    if nativehelpers.RandomJoiner.IsRecursiveTuple(tuple.Type) {
-      recursive = true
-    }
-  }
-  if recursive == false {
+  if !randomProgrammer_has_recursive_alternative(props.Metadata) {
     return nil
   }
   f := nativecontext.NodeFactoryOf(props.Context.Emit)
@@ -691,6 +699,23 @@ func randomProgrammer_recursion_escape(props randomProgrammer_decodeProps) *shim
   }
   props.Metadata = finite
   return randomProgrammer_decode(props)
+}
+
+// randomProgrammer_has_recursive_alternative identifies the object and tuple
+// choices whose nullable, optional or finite-union escape needs a depth guard.
+// Containers keep their own guards rather than changing optional inclusion.
+func randomProgrammer_has_recursive_alternative(metadata *schemametadata.MetadataSchema) bool {
+  for _, object := range metadata.Objects {
+    if nativehelpers.RandomJoiner.IsRecursiveObject(object.Type) {
+      return true
+    }
+  }
+  for _, tuple := range metadata.Tuples {
+    if nativehelpers.RandomJoiner.IsRecursiveTuple(tuple.Type) {
+      return true
+    }
+  }
+  return false
 }
 
 func randomProgrammer_decode_atomic(props randomProgrammer_decodeAtomicProps) []*shimast.Node {

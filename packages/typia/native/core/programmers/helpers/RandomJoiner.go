@@ -100,8 +100,9 @@ type RandomJoiner_ObjectProps struct {
   // StrictOptionalUndefined removes optionality from the included value schema.
   StrictOptionalUndefined func(*nativemetadata.MetadataSchema) bool
 
-  // Optional returns the inclusion condition, not an absence condition.
-  Optional func() *shimast.Node
+  // Optional receives the original schema, before strict inclusion removes
+  // optionality, and returns the inclusion condition, not an absence condition.
+  Optional func(*nativemetadata.MetadataSchema) *shimast.Node
 
   Emit *shimprinter.EmitContext
 }
@@ -818,7 +819,7 @@ func (randomJoinerNamespace) Object(props RandomJoiner_ObjectProps) *shimast.Nod
     if optionalProperty {
       condition := f.NewKeywordExpression(shimast.KindTrueKeyword)
       if props.Optional != nil {
-        condition = props.Optional()
+        condition = props.Optional(property.Value)
       }
       properties = append(properties, f.NewSpreadAssignment(
         f.NewParenthesizedExpression(nativefactories.ExpressionFactory.Conditional(
