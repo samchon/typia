@@ -47,22 +47,19 @@ func runBuild(args []string) (status int) {
   defer func() {
     // Publish while the checker and generation-owned input ledger are live.
     // Even a failed load has an explicit incomplete observation envelope.
-    if flags.observationsPath != "" {
-      if err := driver.WriteCheckRecoveryObservationsJSON(flags.observationsPath, prog, recovery); err != nil {
-        fmt.Fprintf(stderr, "ttsc-typia build: emit observations write failed: %v\n", err)
+    writeObservations := func(kind, path string) {
+      if path == "" {
+        return
+      }
+      if err := driver.WriteCheckRecoveryObservationsJSON(path, prog, recovery); err != nil {
+        fmt.Fprintf(stderr, "ttsc-typia build: %s observations write failed: %v\n", kind, err)
         if status == 0 {
           status = 3
         }
       }
     }
-    if flags.checkObservationsPath != "" {
-      if err := driver.WriteCheckRecoveryObservationsJSON(flags.checkObservationsPath, prog, recovery); err != nil {
-        fmt.Fprintf(stderr, "ttsc-typia build: check observations write failed: %v\n", err)
-        if status == 0 {
-          status = 3
-        }
-      }
-    }
+    writeObservations("emit", flags.observationsPath)
+    writeObservations("check", flags.checkObservationsPath)
     if flags.provenancePath != "" {
       if err := driver.WriteEmitProvenanceJSON(flags.provenancePath, snapshot()); err != nil {
         fmt.Fprintf(stderr, "ttsc-typia build: provenance write failed: %v\n", err)
@@ -200,7 +197,6 @@ type buildFlags struct {
   observationsPath      string
   checkObservationsPath string
   provenancePath        string
-  workspaceProjects     bool
 }
 
 // parseBuildFlags parses the shared command line under the given command name,
@@ -222,7 +218,8 @@ func parseBuildFlags(command string, args []string) (buildFlags, bool) {
   fs.StringVar(&flags.observationsPath, "emit-observations-json", "", "private absolute build input result path")
   fs.StringVar(&flags.checkObservationsPath, "check-observations-json", "", "private absolute check input result path")
   fs.StringVar(&flags.provenancePath, "emit-provenance-json", "", "private absolute emit provenance result path")
-  fs.BoolVar(&flags.workspaceProjects, "workspace-projects", false, "delegate reached workspace projects through linked checks")
+  // Linked checks receive their own workspace arguments from the launcher.
+  fs.Bool("workspace-projects", false, "delegate reached workspace projects through linked checks")
   if err := fs.Parse(args); err != nil {
     return flags, false
   }
