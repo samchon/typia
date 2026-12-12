@@ -25,8 +25,9 @@ import (
 //  1. A full reload, a reconstructed Program (`Session.Apply == false`), a
 //     linked ProgramPlugin, or any edit to a file where
 //     `fileAffectsProgramWideTypes` is true (global scope, module
-//     augmentations, or ambient string-literal module declarations — before or
-//     after the edit) discards the cache completely.
+//     augmentations, ambient string-literal module declarations, or UMD global
+//     `export as namespace` declarations — before or after the edit) discards
+//     the cache completely.
 //  2. Pending changed paths accumulate across cycles whose TypeScript
 //     diagnostics failed before analysis ran, so a later clean cycle still
 //     re-analyzes every file affected by earlier edits.
@@ -58,7 +59,13 @@ func fileAffectsProgramWideTypes(file *shimast.SourceFile) bool {
   }
   if file.Statements != nil {
     for _, stmt := range file.Statements.Nodes {
-      if stmt != nil && stmt.Kind == shimast.KindModuleDeclaration {
+      if stmt == nil {
+        continue
+      }
+      if stmt.Kind == shimast.KindNamespaceExportDeclaration {
+        return true
+      }
+      if stmt.Kind == shimast.KindModuleDeclaration {
         if name := stmt.Name(); name != nil && name.Kind == shimast.KindStringLiteral {
           return true
         }
@@ -101,12 +108,25 @@ func (c *typiaAnalysisCache) ensureReverseRefs(program *shimcompiler.Program) {
       continue
     }
     importer := shimcompiler.ProgramPathKey(program, file.FileName())
+    seen := map[shimtspath.PathKey]struct{}{}
     for _, raw := range shimcompiler.GetReferencedFilePaths(program, file) {
       target := shimtspath.PathKey(raw)
       if target == "" || target == importer {
         continue
       }
-      c.reverseRefs[target] = append(c.reverseRefs[target], importer)
+      source := program.GetSourceFileByPath(target)
+      if source == nil || strings.HasPrefix(string(source.FileName()), "bundled:///") {
+        continue
+      }
+      canonical := shimcompiler.ProgramPathKey(program, source.FileName())
+      if canonical == "" || canonical == importer {
+        continue
+      }
+      if _, dup := seen[canonical]; dup {
+        continue
+      }
+      seen[canonical] = struct{}{}
+      c.reverseRefs[canonical] = append(c.reverseRefs[canonical], importer)
     }
   }
   c.refsBuilt = true

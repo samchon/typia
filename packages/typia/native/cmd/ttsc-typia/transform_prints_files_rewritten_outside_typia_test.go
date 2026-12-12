@@ -14,8 +14,9 @@ import (
 )
 
 // The driver pairs manifest entries with registrations by position. Go runs
-// package init functions in file-name order, so this registration follows the
-// one in build_emit_hook_observations_test.go and answers manifest entry 1.
+// package init functions in file-name order, so this registration follows
+// build_check_probe_test.go (entry 0) and build_emit_hook_observations_test.go
+// (entry 1), and answers manifest entry 2.
 func init() { driver.RegisterPlugin(transformLinkedEditPlugin{}) }
 
 // TestTransformPrintsFilesRewrittenOutsideTypia verifies a file typia did not

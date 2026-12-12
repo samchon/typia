@@ -155,6 +155,7 @@ func runCheckServe(in io.Reader, out io.Writer, args []string) int {
   state := &checkServeState{settings: settings, outDir: flags.outDir}
   defer state.close()
   memory := residentmemory.New(nil, residentmemory.IdlePeriod)
+  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
@@ -256,14 +257,25 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
     s.answer = nil
     s.session.Program().InvalidateLinkedDiagnostics()
   }
-  external := map[string]struct{}{}
+  tsProg := s.session.Program().TSProgram
+  externalKey := func(absPath string) shimtspath.PathKey {
+    return shimcompiler.ProgramPathKey(tsProg, shimtspath.ToRootedFilePath(absPath, tsProg.GetCurrentDirectory()))
+  }
+  external := map[shimtspath.PathKey]struct{}{}
   for _, location := range req.External {
+    if strings.TrimSpace(location) == "" {
+      continue
+    }
     if resolved, err := filepath.Abs(location); err == nil {
-      external[filepath.Clean(resolved)] = struct{}{}
+      external[externalKey(filepath.Clean(resolved))] = struct{}{}
     }
   }
   reused := true
   for _, location := range req.Changed {
+    if strings.TrimSpace(location) == "" {
+      s.retire()
+      return false
+    }
     resolved, err := filepath.Abs(location)
     if err != nil {
       s.retire()
@@ -271,7 +283,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
     }
     resolved = filepath.Clean(resolved)
     if !s.session.Contains(resolved) {
-      if _, declared := external[resolved]; declared {
+      if _, declared := external[externalKey(resolved)]; declared {
         continue
       }
       s.retire()
@@ -282,21 +294,25 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       s.retire()
       return false
     }
-    s.answer = nil
+    oldProg := s.session.Program().TSProgram
     oldFile := s.sourceFile(resolved)
     oldGlobal := fileAffectsProgramWideTypes(oldFile)
     if s.session.Apply(resolved, string(content)) {
-      s.updates++
-      newFile := s.sourceFile(resolved)
-      if oldFile != newFile {
-        if oldGlobal || newFile == nil || fileAffectsProgramWideTypes(newFile) {
-          s.analysis = nil
-        } else if s.analysis != nil {
-          s.analysis.markChanged(shimcompiler.ProgramPathKey(s.session.Program().TSProgram, newFile.FileName()))
+      if s.session.Program().TSProgram != oldProg {
+        s.answer = nil
+        s.updates++
+        newFile := s.sourceFile(resolved)
+        if oldFile != newFile {
+          if oldGlobal || newFile == nil || fileAffectsProgramWideTypes(newFile) {
+            s.analysis = nil
+          } else if s.analysis != nil {
+            s.analysis.markChanged(shimcompiler.ProgramPathKey(s.session.Program().TSProgram, newFile.FileName()))
+          }
         }
       }
     } else {
       // UpdateProgram reconstructed the Program: a real load, not a reuse.
+      s.answer = nil
       s.loads++
       reused = false
       s.analysis = nil

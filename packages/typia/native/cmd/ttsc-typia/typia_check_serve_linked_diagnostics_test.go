@@ -7,6 +7,8 @@ import (
   "strings"
   "testing"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
@@ -100,8 +102,17 @@ func TestTypiaCheckServeLinkedDiagnostics(t *testing.T) {
   checkServeAssertCold(t, args, errored)
 
   // 3. External-only edit to "clean": same Program, zero typia files re-analyzed.
+  //    On case-insensitive filesystems, differing filename case between Changed
+  //    and External must still match without retiring the resident Program.
   typiaCheckWrite(t, configPath, "clean\n")
-  cleaned := send(checkServeRequest{Changed: []string{configPath}, External: []string{configPath}})
+  changedConfigPath := configPath
+  tsProg := state.session.Program().TSProgram
+  upperConfigPath := filepath.Join(filepath.Dir(configPath), strings.ToUpper(filepath.Base(configPath)))
+  if shimcompiler.ProgramPathKey(tsProg, shimtspath.ToRootedFilePath(upperConfigPath, tsProg.GetCurrentDirectory())) ==
+    shimcompiler.ProgramPathKey(tsProg, shimtspath.ToRootedFilePath(configPath, tsProg.GetCurrentDirectory())) {
+    changedConfigPath = upperConfigPath
+  }
+  cleaned := send(checkServeRequest{Changed: []string{changedConfigPath}, External: []string{configPath}})
   if cleaned.Status != 0 || cleaned.Stderr != "" ||
     !cleaned.Telemetry.Reused || !cleaned.Telemetry.IncrementalDiagnostics ||
     cleaned.Telemetry.ProgramLoads != 1 || cleaned.Telemetry.ProgramUpdates != 0 ||

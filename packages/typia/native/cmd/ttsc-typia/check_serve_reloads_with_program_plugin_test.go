@@ -16,7 +16,7 @@ import (
 // source an earlier cycle already rewrote.
 //
 //  1. Select buildObservationPlugin, a ProgramPlugin without CheckProgram, as
-//     linked manifest entry 0.
+//     linked manifest entry 1 (after the inert check probe at entry 0).
 //  2. Answer a passing cycle, then a transform failure after an edit of a
 //     known source.
 //  3. Require a new load and no update for each cycle, each answer equal to a
