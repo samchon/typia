@@ -36,7 +36,7 @@
     "randexp": "^0.5.3"
   },
   "peerDependencies": {
-    "ttsc": ">=0.38.0"
+    "ttsc": ">=0.40.0"
   },
   "peerDependenciesMeta": {
     "ttsc": {
@@ -56,6 +56,7 @@
     "package.json",
     "lib",
     "native",
+    "!native/**/*_test.go",
     "src"
   ],
   "keywords": [

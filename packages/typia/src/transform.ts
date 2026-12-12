@@ -18,12 +18,17 @@ import type { ITtscPlugin, ITtscPluginFactoryContext } from "ttsc";
  * its outputs by the variables it read instead of the whole environment. The
  * host also answers `check-serve`, so it declares `residentCheck` and a `ttsc
  * --noEmit --watch` keeps one typia process and its program across saves.
+ * Because typia injects no source preamble before parsing and supports both
+ * check observations and linked workspace checks on its shared program, it
+ * declares `preservesCheckSources`, `checkObservations`, and
+ * `workspaceProjectChecks` so ttsc can link check plugins into the same host
+ * process.
  *
  * @param context Plugin factory context of ttsc
  *
  * @returns Plugin descriptor
  *
- * @evidence contracts/common.md#principled-implementation The ttsc loader runs this file as an ES module where `require` is absent, so the function builds a CommonJS resolver anchored at the consuming project and resolves typia's own `package.json`, whose directory holds the native sources. No external file is read; ttsc records that module lookup and invalidates descriptor replay when its module graph or factory inputs change. The descriptor names the plugin and Go command under `native/cmd/ttsc-typia`.
+ * @evidence contracts/common.md#principled-implementation The ttsc loader runs this file as an ES module where `require` is absent, so the function builds a CommonJS resolver anchored at the consuming project and resolves typia's own `package.json`, whose directory holds the native sources. No external file is read; ttsc records that module lookup and invalidates descriptor replay when its module graph or factory inputs change. The descriptor names the plugin and Go command under `native/cmd/ttsc-typia`, and declares only the native protocols and source-preservation guarantees that command actually implements.
  * @evidence contracts/common.md#clear-and-simple-design One function returns the plugin name, Go source, supported native protocols and external-input declaration; the default export repeats the same function for loaders that read it.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The package root comes from the installed typia through the supported resolver and not from path substrings, so it works for npm consumers and workspaces alike; the transform itself stays in Go.
  * @evidence contracts/common.md#meaningful-documentation A comment explains the purpose, the ESM resolution reason and the descriptor.
@@ -43,10 +48,13 @@ export function createTtscPlugin(
     source: path.resolve(root, "native", "cmd", "ttsc-typia"),
     hostInputHashes: {},
     capabilities: {
+      preservesCheckSources: true,
+      checkObservations: true,
       emitObservations: true,
       emitProvenance: true,
       environmentInputs: true,
       residentCheck: true,
+      workspaceProjectChecks: true,
     },
   };
 }

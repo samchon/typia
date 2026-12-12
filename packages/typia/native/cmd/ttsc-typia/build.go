@@ -35,25 +35,31 @@ func runBuild(args []string) (status int) {
   if !ok {
     return 2
   }
-  for _, path := range []string{flags.observationsPath, flags.provenancePath} {
+  for _, path := range []string{flags.observationsPath, flags.checkObservationsPath, flags.provenancePath} {
     if path != "" && !filepath.IsAbs(path) {
       fmt.Fprintln(stderr, "ttsc-typia build: private result path must be absolute")
       return 2
     }
   }
   var prog *driver.Program
+  var recovery *driver.TransformGraph
   snapshot := func() map[string][]string { return map[string][]string{} }
   defer func() {
     // Publish while the checker and generation-owned input ledger are live.
     // Even a failed load has an explicit incomplete observation envelope.
-    if flags.observationsPath != "" {
-      if err := driver.WriteCheckObservationsJSON(flags.observationsPath, prog); err != nil {
-        fmt.Fprintf(stderr, "ttsc-typia build: emit observations write failed: %v\n", err)
+    writeObservations := func(kind, path string) {
+      if path == "" {
+        return
+      }
+      if err := driver.WriteCheckRecoveryObservationsJSON(path, prog, recovery); err != nil {
+        fmt.Fprintf(stderr, "ttsc-typia build: %s observations write failed: %v\n", kind, err)
         if status == 0 {
           status = 3
         }
       }
     }
+    writeObservations("emit", flags.observationsPath)
+    writeObservations("check", flags.checkObservationsPath)
     if flags.provenancePath != "" {
       if err := driver.WriteEmitProvenanceJSON(flags.provenancePath, snapshot()); err != nil {
         fmt.Fprintf(stderr, "ttsc-typia build: provenance write failed: %v\n", err)
@@ -70,11 +76,15 @@ func runBuild(args []string) (status int) {
   if code != 0 {
     return code
   }
-  prog, code = loadTypiaProgram(settings, driver.LoadProgramOptions{
+  loadOptions := driver.LoadProgramOptions{
     ForceEmit:   flags.emit,
     ForceNoEmit: flags.noEmit,
     OutDir:      flags.outDir,
-  }, stderr)
+  }
+  if flags.observationsPath != "" || flags.checkObservationsPath != "" {
+    loadOptions.OnFailureInputs = func(graph *driver.TransformGraph) { recovery = graph }
+  }
+  prog, code = loadTypiaProgram(settings, loadOptions, stderr)
   if code != 0 {
     return code
   }
@@ -174,18 +184,19 @@ func runBuild(args []string) (status int) {
 
 // buildFlags is the command line shared by `build`, `check` and `check-serve`.
 type buildFlags struct {
-  tsconfig         string
-  cwd              string
-  quiet            bool
-  verbose          bool
-  emit             bool
-  noEmit           bool
-  outDir           string
-  manifest         string
-  rewriteMode      string
-  pluginsJSON      string
-  observationsPath string
-  provenancePath   string
+  tsconfig              string
+  cwd                   string
+  quiet                 bool
+  verbose               bool
+  emit                  bool
+  noEmit                bool
+  outDir                string
+  manifest              string
+  rewriteMode           string
+  pluginsJSON           string
+  observationsPath      string
+  checkObservationsPath string
+  provenancePath        string
 }
 
 // parseBuildFlags parses the shared command line under the given command name,
@@ -205,7 +216,10 @@ func parseBuildFlags(command string, args []string) (buildFlags, bool) {
   fs.StringVar(&flags.rewriteMode, "rewrite-mode", "typia", "native rewrite backend id")
   fs.StringVar(&flags.pluginsJSON, "plugins-json", "", "ordered ttsc plugin payload")
   fs.StringVar(&flags.observationsPath, "emit-observations-json", "", "private absolute build input result path")
+  fs.StringVar(&flags.checkObservationsPath, "check-observations-json", "", "private absolute check input result path")
   fs.StringVar(&flags.provenancePath, "emit-provenance-json", "", "private absolute emit provenance result path")
+  // Linked checks receive their own workspace arguments from the launcher.
+  fs.Bool("workspace-projects", false, "delegate reached workspace projects through linked checks")
   if err := fs.Parse(args); err != nil {
     return flags, false
   }
@@ -285,10 +299,15 @@ func loadTypiaProgram(settings buildSettings, options driver.LoadProgramOptions,
 }
 
 // reportTypiaProgramDiagnostics writes the Program's complete diagnostic batch
-// to errOut and returns status 2 when it holds any diagnostic.
+// to errOut and returns status 2 only when it holds at least one error
+// diagnostic. Warning-only findings (such as linked lint warnings) are printed
+// without failing the check or blocking typia's transform analysis.
 func reportTypiaProgramDiagnostics(prog *driver.Program, cwd string, errOut io.Writer) int {
-  if diags := prog.Diagnostics(); len(diags) > 0 {
+  diags := prog.Diagnostics()
+  if len(diags) > 0 {
     driver.WritePrettyDiagnostics(errOut, diags, cwd)
+  }
+  if driver.CountErrors(diags) > 0 {
     return 2
   }
   return 0

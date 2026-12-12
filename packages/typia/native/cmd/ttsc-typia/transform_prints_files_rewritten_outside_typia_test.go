@@ -14,8 +14,9 @@ import (
 )
 
 // The driver pairs manifest entries with registrations by position. Go runs
-// package init functions in file-name order, so this registration follows the
-// one in build_emit_hook_observations_test.go and answers manifest entry 1.
+// package init functions in file-name order, so this registration follows
+// build_check_probe_test.go (entry 0) and build_emit_hook_observations_test.go
+// (entry 1), and answers manifest entry 2.
 func init() { driver.RegisterPlugin(transformLinkedEditPlugin{}) }
 
 // TestTransformPrintsFilesRewrittenOutsideTypia verifies a file typia did not
@@ -66,11 +67,12 @@ func TestTransformPrintsFilesRewrittenOutsideTypia(t *testing.T) {
 
   t.Run("linked program plugin", func(t *testing.T) {
     project := transformRewrittenOutsideTypiaProject(t, "transform-linked-edit-")
-    // Manifest entry 0 answers buildObservationPlugin, which records this file.
+    // Manifest entry 1 answers buildObservationPlugin, which records this file.
     if err := os.WriteFile(filepath.Join(project, "external.txt"), []byte("consumed\n"), 0o644); err != nil {
       t.Fatalf("write external input: %v", err)
     }
     payload, _ := json.Marshal([]driver.PluginEntry{
+      {Name: "linked-check-probe", Stage: "transform"},
       {Name: "observation-test", Stage: "transform", Config: map[string]any{"mode": "complete"}},
       {Name: "linked-edit", Stage: "transform", Config: map[string]any{}},
     })

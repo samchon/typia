@@ -12,9 +12,9 @@ import (
 
 // The driver pairs manifest entries with registrations by position, and Go
 // runs package init functions in file-name order. This registration follows
-// the ones in build_emit_hook_observations_test.go (entry 0) and
-// transform_prints_files_rewritten_outside_typia_test.go (entry 1), so it
-// answers manifest entry 2.
+// build_check_probe_test.go (entry 0), build_emit_hook_observations_test.go
+// (entry 1) and transform_prints_files_rewritten_outside_typia_test.go
+// (entry 2), so it answers manifest entry 3.
 func init() { driver.RegisterPlugin(typiaCheckLoadProbe{}) }
 
 // typiaCheckLoads counts driver.LoadProgram calls that selected the probe.
@@ -97,6 +97,7 @@ func TestTypiaCheckLoadsOneProgram(t *testing.T) {
       }
       typiaCheckWrite(t, filepath.Join(project, "external.txt"), "consumed\n")
       payload, _ := json.Marshal([]driver.PluginEntry{
+        {Name: "linked-check-probe", Stage: "transform"},
         {Name: "observation-test", Stage: "transform", Config: map[string]any{"mode": tc.hook}},
         {Name: "linked-edit", Stage: "transform", Config: map[string]any{}},
         {Name: "load-probe", Stage: "transform", Config: map[string]any{}},
