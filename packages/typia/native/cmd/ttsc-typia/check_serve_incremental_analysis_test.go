@@ -33,7 +33,7 @@ import (
 //     TypeScript error while keeping the JSDoc change, verifying pending
 //     changes survive skipped cycles.
 //  6. Edit global-scope `globals.d.ts`, module-augmenting `aug.ts`, and UMD
-//     global `umd.d.ts`, requiring full cache invalidation and exact cold
+//     global `umd.d.ts` and its imported type, requiring full cache invalidation and exact cold
 //     `check` parity each time.
 //
 // @evidence contracts/testing.md#behavioral-verification checkServeState runs real incremental Session updates and analyzeTypiaProgramWithCache; assertions verify Telemetry.IncrementalDiagnostics, ProgramUpdates on no-op saves, per-cycle analyzedLastRun counts, and byte-for-byte stderr/status parity with cold `check`.
@@ -66,6 +66,7 @@ func TestCheckServeIncrementalAnalysis(t *testing.T) {
   globalConsumerPath := filepath.Join(root, "src", "consumer_global.ts")
   augPath := filepath.Join(root, "src", "aug.ts")
   umdDeclPath := filepath.Join(root, "src", "umd.d.ts")
+  payloadPath := filepath.Join(root, "src", "payload.d.ts")
   umdConsumerPath := filepath.Join(root, "src", "consumer_umd.ts")
 
   typiaCheckWrite(t, modelPath, "export interface Model {\n  label: string;\n}\n")
@@ -90,7 +91,8 @@ declare module "./model" {
   }
 }
 `)
-  typiaCheckWrite(t, umdDeclPath, "export interface UmdValue {\n  code: string;\n}\nexport as namespace UmdTag;\n")
+  typiaCheckWrite(t, payloadPath, "export interface UmdValue { code: string; }\n")
+  typiaCheckWrite(t, umdDeclPath, "import type { UmdValue as Base } from './payload';\nexport interface UmdValue extends Base { id: string; }\nexport as namespace UmdTag;\n")
   typiaCheckWrite(t, umdConsumerPath, `import typia from "typia";
 export const isUmd = (input: unknown): input is UmdTag.UmdValue =>
   typia.is<UmdTag.UmdValue>(input);
@@ -255,9 +257,25 @@ declare module "./model" {
   }
   checkServeAssertCold(t, args, augClean)
 
+  typiaCheckWrite(t, payloadPath, "export interface UmdValue {\n  /** @type int */\n  code: string;\n}\n")
+  indirect := send(checkServeRequest{Changed: []string{payloadPath}})
+  if indirect.Status != 3 || !strings.Contains(filepath.ToSlash(indirect.Stderr), "src/consumer_umd.ts") {
+    t.Fatalf("indirect UMD edit missed consumer_umd.ts diagnostic: %s", indirect.Stderr)
+  }
+  if state.analysis == nil || state.analysis.analyzedLastRun != totalEmitted {
+    t.Fatalf("indirect UMD edit did not invalidate every file")
+  }
+  checkServeAssertCold(t, args, indirect)
+  typiaCheckWrite(t, payloadPath, "export interface UmdValue { code: string; }\n")
+  restored := send(checkServeRequest{Changed: []string{payloadPath}})
+  if restored.Status != 0 || state.analysis == nil || state.analysis.analyzedLastRun != totalEmitted {
+    t.Fatalf("indirect UMD restore cycle = %#v", restored)
+  }
+  checkServeAssertCold(t, args, restored)
+
   // 6c. Edit UMD global umd.d.ts -> KindNamespaceExportDeclaration invalidates
   //     the entire cache so consumer_umd.ts catches the invalid tag.
-  typiaCheckWrite(t, umdDeclPath, "export interface UmdValue {\n  /** @type int */\n  code: string;\n}\nexport as namespace UmdTag;\n")
+  typiaCheckWrite(t, umdDeclPath, "import type { UmdValue as Base } from './payload';\nexport interface UmdValue extends Base {\n  /** @type int */\n  id: string;\n}\nexport as namespace UmdTag;\n")
   umdEdit := send(checkServeRequest{Changed: []string{umdDeclPath}})
   if umdEdit.Status != 3 || !umdEdit.Telemetry.Reused || !umdEdit.Telemetry.IncrementalDiagnostics {
     t.Fatalf("UMD global edit cycle = %#v", umdEdit)

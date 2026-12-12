@@ -16,6 +16,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -296,14 +297,13 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
     }
     oldProg := s.session.Program().TSProgram
     oldFile := s.sourceFile(resolved)
-    oldGlobal := fileAffectsProgramWideTypes(oldFile)
     if s.session.Apply(resolved, string(content)) {
       if s.session.Program().TSProgram != oldProg {
         s.answer = nil
         s.updates++
         newFile := s.sourceFile(resolved)
         if oldFile != newFile {
-          if oldGlobal || newFile == nil || fileAffectsProgramWideTypes(newFile) {
+          if oldFile == nil || newFile == nil || globalinputs.AffectsProgramWideTypes(oldFile) || globalinputs.AffectsProgramWideTypes(newFile) {
             s.analysis = nil
           } else if s.analysis != nil {
             s.analysis.markChanged(shimcompiler.ProgramPathKey(s.session.Program().TSProgram, newFile.FileName()))

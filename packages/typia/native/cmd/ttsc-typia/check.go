@@ -12,6 +12,7 @@ import (
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
   nativecontext "github.com/samchon/typia/packages/typia/native/core/context"
   schemametadata "github.com/samchon/typia/packages/typia/native/core/schemas/metadata"
   nativetransform "github.com/samchon/typia/packages/typia/native/transform"
@@ -24,7 +25,7 @@ import (
 // Soundness relies on four guards:
 //  1. A full reload, a reconstructed Program (`Session.Apply == false`), a
 //     linked ProgramPlugin, or any edit to a file where
-//     `fileAffectsProgramWideTypes` is true (global scope, module
+//     `globalinputs.AffectsProgramWideTypes` is true (global scope, module
 //     augmentations, ambient string-literal module declarations, or UMD global
 //     `export as namespace` declarations — before or after the edit) discards
 //     the cache completely.
@@ -46,33 +47,6 @@ type typiaAnalysisCache struct {
   reverseRefs       map[shimtspath.PathKey][]shimtspath.PathKey
   refsBuilt         bool
   analyzedLastRun   int
-}
-
-// fileAffectsProgramWideTypes reports whether editing file can alter types
-// observed by files that do not transitively reference it.
-func fileAffectsProgramWideTypes(file *shimast.SourceFile) bool {
-  if file == nil {
-    return false
-  }
-  if shimcompiler.FileAffectsGlobalScope(file) || len(file.ModuleAugmentations) > 0 {
-    return true
-  }
-  if file.Statements != nil {
-    for _, stmt := range file.Statements.Nodes {
-      if stmt == nil {
-        continue
-      }
-      if stmt.Kind == shimast.KindNamespaceExportDeclaration {
-        return true
-      }
-      if stmt.Kind == shimast.KindModuleDeclaration {
-        if name := stmt.Name(); name != nil && name.Kind == shimast.KindStringLiteral {
-          return true
-        }
-      }
-    }
-  }
-  return false
 }
 
 type typiaCachedFileAnalysis struct {
@@ -132,6 +106,7 @@ func (c *typiaAnalysisCache) ensureReverseRefs(program *shimcompiler.Program) {
   c.refsBuilt = true
 }
 
+// affectedFiles returns nil when every emitted file needs analysis.
 func (c *typiaAnalysisCache) affectedFiles(prog *driver.Program, files []*shimast.SourceFile) map[shimtspath.PathKey]bool {
   affected := map[shimtspath.PathKey]bool{}
   queue := make([]shimtspath.PathKey, 0, len(c.pendingChanged))
@@ -158,6 +133,10 @@ func (c *typiaAnalysisCache) affectedFiles(prog *driver.Program, files []*shimas
   c.ensureReverseRefs(prog.TSProgram)
   for head := 0; head < len(queue); head++ {
     current := queue[head]
+    // A global consumer has no import edge back to its provider.
+    if file := prog.TSProgram.GetSourceFileByPath(current); file != nil && globalinputs.Provides(file) {
+      return nil
+    }
     for _, importer := range c.reverseRefs[current] {
       enqueue(importer)
     }
@@ -246,7 +225,7 @@ func analyzeTypiaProgramWithCache(
     for _, file := range files {
       path := shimcompiler.ProgramPathKey(prog.TSProgram, file.FileName())
       present[path] = struct{}{}
-      if !cache.initialized || affected[path] {
+      if affected == nil || affected[path] {
         fileDiags := []typiaTransformDiagnostic{}
         fileShared := &sync.Map{}
         fileExtras := nativecontext.ITypiaContext_Extras{
