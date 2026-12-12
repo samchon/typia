@@ -59,10 +59,12 @@ type RandomProgrammer_IDecomposeProps struct {
 }
 
 type randomProgrammer_IExplore struct {
-  Function  bool
-  Recursive bool
-  Object    *schemametadata.MetadataObjectType
-  Tuple     *schemametadata.MetadataTupleType
+  Function    bool
+  Recursive   bool
+  Object      *schemametadata.MetadataObjectType
+  Tuple       *schemametadata.MetadataTupleType
+  ObjectRanks map[*schemametadata.MetadataObjectType]int
+  TupleRanks  map[*schemametadata.MetadataTupleType]int
 }
 
 type randomProgrammer_decodeProps struct {
@@ -303,11 +305,11 @@ func randomProgrammer_write_object_functions(props struct {
 }) []*shimast.Node {
   f := nativecontext.NodeFactoryOf(props.Context.Emit)
   output := []*shimast.Node{}
-  unsatisfiableObjects, _ := nativehelpers.RandomJoiner.UnsatisfiableRecursives(props.Collection.Objects(), props.Collection.Tuples())
+  objectRanks, tupleRanks := nativehelpers.RandomJoiner.TerminationRanks(props.Collection.Objects(), props.Collection.Tuples())
   for i, obj := range props.Collection.Objects() {
     index := i
     object := obj
-    if object.Recursive && unsatisfiableObjects[object] {
+    if object.Recursive && objectRanks[object] == 0 {
       panic(nativecontext.NewTransformerError(nativecontext.TransformerError_IProps{
         Code:    props.Functor.Method,
         Message: fmt.Sprintf("recursive type %q cannot be randomly generated because the recursion never terminates; give it a nullable, optional, or array/set/map escape.", object.Name),
@@ -331,9 +333,11 @@ func randomProgrammer_write_object_functions(props struct {
               Context: props.Context,
               Functor: props.Functor,
               Explore: randomProgrammer_IExplore{
-                Recursive: object.Recursive,
-                Function:  true,
-                Object:    object,
+                Recursive:   object.Recursive,
+                Function:    true,
+                Object:      object,
+                ObjectRanks: objectRanks,
+                TupleRanks:  tupleRanks,
               },
               Metadata: metadata,
             })
@@ -344,14 +348,33 @@ func randomProgrammer_write_object_functions(props struct {
           OptionalProperty: func(metadata *schemametadata.MetadataSchema) bool {
             return nativehelpers.OptionPredicator.ExactOptionalProperty(props.Context, metadata)
           },
-          Optional: func() *shimast.Node {
-            return f.NewCallExpression(
+          Optional: func(metadata *schemametadata.MetadataSchema) *shimast.Node {
+            condition := f.NewCallExpression(
               randomProgrammer_coalesce(props.Context, "boolean", "randomBoolean"),
               nil,
               nil,
               nil,
               shimast.NodeFlagsNone,
             )
+            // Strict optional inclusion removes the undefined escape from the
+            // value decoder, so omission must enforce that escape instead.
+            if nativehelpers.OptionPredicator.StrictOptionalUndefined(props.Context, metadata) &&
+              !metadata.Nullable && randomProgrammer_has_recursive_alternative(metadata) {
+              return f.NewBinaryExpression(
+                nil,
+                f.NewBinaryExpression(
+                  nil,
+                  nativefactories.ExpressionFactory.Number(nativehelpers.RandomJoiner_RECURSION_CUTOFF, props.Context.Emit),
+                  nil,
+                  f.NewToken(shimast.KindGreaterThanEqualsToken),
+                  f.NewIdentifier("_depth"),
+                ),
+                nil,
+                f.NewToken(shimast.KindAmpersandAmpersandToken),
+                condition,
+              )
+            }
+            return condition
           },
           Object: object,
           Emit:   props.Context.Emit,
@@ -422,7 +445,7 @@ func randomProgrammer_write_tuple_functions(props struct {
 }) []*shimast.Node {
   f := nativecontext.NodeFactoryOf(props.Context.Emit)
   output := []*shimast.Node{}
-  _, unsatisfiableTuples := nativehelpers.RandomJoiner.UnsatisfiableRecursives(props.Collection.Objects(), props.Collection.Tuples())
+  objectRanks, tupleRanks := nativehelpers.RandomJoiner.TerminationRanks(props.Collection.Objects(), props.Collection.Tuples())
   for _, tuple := range props.Collection.Tuples() {
     if tuple.Recursive == false {
       continue
@@ -432,7 +455,7 @@ func randomProgrammer_write_tuple_functions(props struct {
       index = *tuple.Index
     }
     tuple := tuple
-    if unsatisfiableTuples[tuple] {
+    if tupleRanks[tuple] == 0 {
       panic(nativecontext.NewTransformerError(nativecontext.TransformerError_IProps{
         Code:    props.Functor.Method,
         Message: fmt.Sprintf("recursive type %q cannot be randomly generated because the recursion never terminates; give it a nullable, optional, or array/set/map escape.", tuple.Name),
@@ -456,9 +479,11 @@ func randomProgrammer_write_tuple_functions(props struct {
               Context: props.Context,
               Functor: props.Functor,
               Explore: randomProgrammer_IExplore{
-                Function:  true,
-                Recursive: true,
-                Tuple:     tuple,
+                Function:    true,
+                Recursive:   true,
+                Tuple:       tuple,
+                ObjectRanks: objectRanks,
+                TupleRanks:  tupleRanks,
               },
               Metadata: metadata,
             })
@@ -628,38 +653,18 @@ func randomProgrammer_decode_pick(props randomProgrammer_decodeProps, expression
   )
 }
 
-// randomProgrammer_recursion_escape reports the terminating candidate a
-// recursive leaf must take once the depth cutoff is reached, or nil when the
-// leaf has none to force.
-//
-// A recursive array already stops at the cutoff -- RandomJoiner emits
-// `CUTOFF >= _depth ? … : []` around it. The nullable and optional escapes had
-// no such guard: `null` and `undefined` were simply two more candidates in the
-// uniform `_randomPick`, so the depth of a `self?: T` or `self: T | null` chain
-// was geometric with no bound at all. Measured before this guard, 20,000 draws
-// of `{ value: string; self?: Self }` reached depth 16, and exceeded 8 on 44 of
-// them -- which is why a suite asserting a depth bound failed at random.
-//
-// The guard needs `_depth` in scope, so it applies only inside a generated
-// function (`Explore.Function`) reached recursively (`Explore.Recursive`), and
-// only where the leaf actually recurses through an object or tuple. A leaf that
-// is merely nullable, with no recursive candidate, keeps drawing uniformly.
+// randomProgrammer_recursion_escape selects a terminating branch after the
+// depth cutoff. Nullable and optional escapes retain priority. Otherwise only
+// object and tuple alternatives from earlier finite-construction rounds remain,
+// so an indirect required path back to the owner cannot masquerade as a leaf.
+// Primitive and container alternatives retain their existing decoders and guards.
+// Nonrecursive unions and all pre-cutoff choices keep the original lazy picker.
+// Object helpers inherit depth even when their own metadata is not recursive.
 func randomProgrammer_recursion_escape(props randomProgrammer_decodeProps) *shimast.Node {
-  if props.Explore.Function == false || props.Explore.Recursive == false {
+  if props.Explore.Function == false {
     return nil
   }
-  recursive := false
-  for _, object := range props.Metadata.Objects {
-    if object.Type != nil && object.Type.Recursive {
-      recursive = true
-    }
-  }
-  for _, tuple := range props.Metadata.Tuples {
-    if tuple.Type != nil && tuple.Type.Recursive {
-      recursive = true
-    }
-  }
-  if recursive == false {
+  if !randomProgrammer_has_recursive_alternative(props.Metadata) {
     return nil
   }
   f := nativecontext.NodeFactoryOf(props.Context.Emit)
@@ -669,7 +674,48 @@ func randomProgrammer_recursion_escape(props randomProgrammer_decodeProps) *shim
   if props.Metadata.IsRequired() == false {
     return f.NewIdentifier("undefined")
   }
-  return nil
+  rank := props.Explore.ObjectRanks[props.Explore.Object]
+  if props.Explore.Tuple != nil {
+    rank = props.Explore.TupleRanks[props.Explore.Tuple]
+  }
+  if rank == 0 {
+    return nil
+  }
+  finite := props.Metadata.ShallowClone()
+  finite.Objects = nil
+  finite.Tuples = nil
+  for _, object := range props.Metadata.Objects {
+    if r := props.Explore.ObjectRanks[object.Type]; r > 0 && r < rank {
+      finite.Objects = append(finite.Objects, object)
+    }
+  }
+  for _, tuple := range props.Metadata.Tuples {
+    if r := props.Explore.TupleRanks[tuple.Type]; r > 0 && r < rank {
+      finite.Tuples = append(finite.Tuples, tuple)
+    }
+  }
+  if finite.Empty() || finite.Size() == props.Metadata.Size() {
+    return nil
+  }
+  props.Metadata = finite
+  return randomProgrammer_decode(props)
+}
+
+// randomProgrammer_has_recursive_alternative identifies the object and tuple
+// choices whose nullable, optional or finite-union escape needs a depth guard.
+// Containers keep their own guards rather than changing optional inclusion.
+func randomProgrammer_has_recursive_alternative(metadata *schemametadata.MetadataSchema) bool {
+  for _, object := range metadata.Objects {
+    if nativehelpers.RandomJoiner.IsRecursiveObject(object.Type) {
+      return true
+    }
+  }
+  for _, tuple := range metadata.Tuples {
+    if nativehelpers.RandomJoiner.IsRecursiveTuple(tuple.Type) {
+      return true
+    }
+  }
+  return false
 }
 
 func randomProgrammer_decode_atomic(props randomProgrammer_decodeAtomicProps) []*shimast.Node {
@@ -890,7 +936,7 @@ func randomProgrammer_decode_tuple(props randomProgrammer_decodeTupleProps) *shi
   f := nativecontext.NodeFactoryOf(props.Context.Emit)
   if props.Tuple.Type.Recursive {
     depth := nativefactories.ExpressionFactory.Number(0, props.Context.Emit)
-    if props.Explore.Recursive {
+    if props.Explore.Function {
       depth = f.NewBinaryExpression(
         nil,
         nativefactories.ExpressionFactory.Number(1, props.Context.Emit),
@@ -898,6 +944,14 @@ func randomProgrammer_decode_tuple(props randomProgrammer_decodeTupleProps) *shi
         f.NewToken(shimast.KindPlusToken),
         f.NewIdentifier("_depth"),
       )
+      if props.Explore.Recursive == false {
+        depth = nativefactories.ExpressionFactory.Conditional(
+          f.NewIdentifier("_recursive"),
+          depth,
+          nativefactories.ExpressionFactory.Number(0, props.Context.Emit),
+          props.Context.Emit,
+        )
+      }
     }
     return f.NewCallExpression(
       f.NewIdentifier(props.Functor.UseLocal(randomProgrammer_prefix_tuple(*props.Tuple.Type.Index))),

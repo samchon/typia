@@ -20,7 +20,11 @@ import (
 // emits both omission and inclusion branches and removes implicit undefined
 // from optional-only included values without mutating source metadata.
 //
-// @evidence contracts/testing.md#behavioral-verification Real checker metadata for both original interface graphs flows through Feature_object_entries, object guard, CloneJoiner.Object and RandomJoiner.Object. Literal guards, assignment keys, branch properties and decoder metadata are inspected in the generated AST.
+// 1. Analyze the root, nested, array and union declaration graphs.
+// 2. Inspect clone guards and both random property inclusion choices.
+// 3. Require inclusion callbacks to receive original, unmodified metadata.
+//
+// @evidence contracts/testing.md#behavioral-verification Real checker metadata for both original interface graphs flows through Feature_object_entries, object guard, CloneJoiner.Object and RandomJoiner.Object. Literal guards, assignment keys, branch properties and decoder metadata are inspected in the generated AST; optional inclusion receives the original schema even when value decoding needs a strict clone.
 // @evidence contracts/testing.md#independent-expectations Original field declarations and independent literal key/type/optional tables define expectations. Missing clone keys require empty false branches, explicit undefined unions require key-presence alternatives and required undefined must remain an unconditional own assignment.
 // @evidence contracts/testing.md#distinguishing-cases Root/nested/array/union optional-only and explicit-union positions survive. Required string and required undefined are controls; random false/true inclusion produces empty versus own-key assignment branches, with string versus nested number value types retained.
 // @evidence contracts/testing.md#execution-ownership The Go runner loads and closes one compiler program in process, then calls actual metadata and emitter operations. It launches no Node or compiler subprocess and does not interpret JavaScript or certify runtime TypeGuardError class identity.
@@ -163,7 +167,10 @@ let root!: IExactOptional; let clone!: IExactOptionalClone;
             return helpers.OptionPredicator.ExactOptionalProperty(context, m)
           }, StrictOptionalUndefined: func(m *metadata.MetadataSchema) bool {
             return helpers.OptionPredicator.StrictOptionalUndefined(context, m)
-          }, Optional: func() *shimast.Node {
+          }, Optional: func(m *metadata.MetadataSchema) *shimast.Node {
+            if m != object.Properties[decodeIndex-1].Value {
+              t.Fatal("optional inclusion must receive the original property schema")
+            }
             if include {
               return factory.NewKeywordExpression(shimast.KindTrueKeyword)
             }
