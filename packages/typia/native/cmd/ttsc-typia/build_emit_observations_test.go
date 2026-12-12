@@ -17,14 +17,14 @@ import (
 // and failure, including the semantic config behind a runtime wrapper.
 //
 // Runtime reuse must observe type-only declarations and configuration ancestry
-// even when those files produce no JavaScript. A failed load has no authority to
-// claim complete inputs.
+// even when those files produce no JavaScript. A failed load retains the
+// missing configuration for recovery without claiming a complete generation.
 //
 // 1. Build an authored project through a generated config and inspect its graph.
 // 2. Compare recorded hashes with authored bytes and output with an ordinary build.
 // 3. Exercise semantic, transform, missing-config and private-channel failures.
 //
-// @evidence contracts/testing.md#behavioral-verification In-process runBuild emits a validator and a graph with source/type-only/global/config/package inputs and authored SHA-256 values. Failure subcases distinguish loaded graphs from explicitly incomplete missing generations and refuse relative or unwritable result paths.
+// @evidence contracts/testing.md#behavioral-verification In-process runBuild emits a validator and records authored inputs. Failure cases distinguish loaded source hashes, an incomplete graph recording an absent config, and a rejected payload with no graph. Relative and unwritable result paths fail.
 // @evidence contracts/testing.md#independent-expectations The authored import graph, SHA-256 standard and declared extends chain determine expectations independently of the host's result. A plain build must emit identical application bytes.
 // @evidence contracts/testing.md#distinguishing-cases Successful wrapper and plain builds, type-only/global inputs, semantic and typia diagnostics, missing config, invalid payload, relative private paths and failed private publication retain distinct assertions.
 // @evidence contracts/testing.md#execution-ownership The canonical native Go runner discovers this unit test. It calls runBuild in process using temporary authored projects and restores environment through t.Setenv; no native artifact or consumer installation is required.
@@ -110,15 +110,21 @@ func TestBuildEmitObservations(t *testing.T) {
     t.Fatalf("observation changed output: %v", err)
   }
 
+  type graphKind int
+  const (
+    noGraph graphKind = iota
+    recoveryGraph
+    loadedGraph
+  )
   for _, scenario := range []struct {
     name, source, config, payload string
     status                        int
-    loaded                        bool
+    graph                         graphKind
   }{
-    {"semantic-error", "export const value: string = 42;", "tsconfig.json", "", 2, true},
-    {"transform-error", transformDiagnosticSource, "tsconfig.json", "", 3, true},
-    {"missing-config", source, "missing.json", "", 2, false},
-    {"invalid-payload", source, "tsconfig.json", "{", 2, false},
+    {"semantic-error", "export const value: string = 42;", "tsconfig.json", "", 2, loadedGraph},
+    {"transform-error", transformDiagnosticSource, "tsconfig.json", "", 3, loadedGraph},
+    {"missing-config", source, "missing.json", "", 2, recoveryGraph},
+    {"invalid-payload", source, "tsconfig.json", "{", 2, noGraph},
   } {
     t.Run(scenario.name, func(t *testing.T) {
       root := buildAtomicityProject(t, false)
@@ -131,14 +137,31 @@ func TestBuildEmitObservations(t *testing.T) {
         t.Fatalf("status %d, want %d\n%s", code, scenario.status, errors)
       }
       result := buildObservationRead(t, output)
-      if scenario.loaded != (result.Graph != nil) {
-        t.Fatalf("wrong loaded observation: %#v", result)
+      if scenario.graph == loadedGraph {
+        if result.Graph == nil || result.Graph.InputHashes["src/valid.ts"] == nil {
+          t.Fatal("failed build lost its loaded input")
+        }
+        return
       }
-      if !scenario.loaded && (result.Complete == nil || *result.Complete) {
+      if result.Complete == nil || *result.Complete {
         t.Fatal("missing generation claimed complete observations")
       }
-      if scenario.loaded && result.Graph.InputHashes["src/valid.ts"] == nil {
-        t.Fatal("failed build lost its loaded input")
+      if scenario.graph == noGraph {
+        if result.Graph != nil {
+          t.Fatal("rejected plugin payload reported a compiler graph")
+        }
+        return
+      }
+      graph := result.Graph
+      if graph == nil || !slices.Contains(graph.ResolutionInputs, scenario.config) {
+        t.Fatalf("missing config recovery input %q in %#v", scenario.config, graph)
+      }
+      if len(graph.Edges) != 0 || graph.Membership != nil {
+        t.Fatal("config recovery claimed a loaded program")
+      }
+      absent := graph.InputObservations[scenario.config]
+      if absent.FileExists == nil || *absent.FileExists {
+        t.Fatalf("missing config predicate: %#v", absent)
       }
     })
   }
