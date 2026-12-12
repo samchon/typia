@@ -66,11 +66,12 @@ func TestTransformPrintsFilesRewrittenOutsideTypia(t *testing.T) {
 
   t.Run("linked program plugin", func(t *testing.T) {
     project := transformRewrittenOutsideTypiaProject(t, "transform-linked-edit-")
-    // Manifest entry 0 answers buildObservationPlugin, which records this file.
+    // Manifest entry 1 answers buildObservationPlugin, which records this file.
     if err := os.WriteFile(filepath.Join(project, "external.txt"), []byte("consumed\n"), 0o644); err != nil {
       t.Fatalf("write external input: %v", err)
     }
     payload, _ := json.Marshal([]driver.PluginEntry{
+      {Name: "linked-check-probe", Stage: "transform"},
       {Name: "observation-test", Stage: "transform", Config: map[string]any{"mode": "complete"}},
       {Name: "linked-edit", Stage: "transform", Config: map[string]any{}},
     })

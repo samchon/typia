@@ -2,8 +2,9 @@ module github.com/samchon/typia/packages/typia/native
 
 go 1.26
 
-// The supported ttsc floor (>= 0.38.0, including driver.NewSessionFromProgram
-// and Session.Contains for the resident check-serve command)
+// The supported ttsc floor (>= 0.40.0, including IncrementalDiagnostics,
+// LendFrom, InvalidateLinkedDiagnostics, LinkedWorkspaceChecks,
+// driver/residentmemory, and preservesCheckSources)
 // is enforced through typia's package.json peerDependency, not here: ttsc builds
 // this plugin from source on the user's machine and its buildSourcePlugin
 // generates `replace github.com/samchon/ttsc/packages/ttsc v0.0.0 =>

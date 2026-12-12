@@ -12,7 +12,11 @@ import (
   "path/filepath"
   "strings"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // checkServeRequest is one analysis watch cycle: the filesystem transitions
@@ -42,6 +46,10 @@ type checkServeTelemetry struct {
 
   // Reused reports whether this cycle was answered without a new load.
   Reused bool `json:"reused"`
+
+  // IncrementalDiagnostics reports that the resident Program carries per-file
+  // semantic diagnostics to its next generation.
+  IncrementalDiagnostics bool `json:"incrementalDiagnostics,omitempty"`
 }
 
 // checkServeResponse is one cycle's answer in the shape ttsc's resident check
@@ -67,6 +75,12 @@ type checkServeResponse struct {
   // TypeScriptDiagnosticsReported acknowledges that Stderr holds the loaded
   // Program's complete diagnostic batch. Absent when loading failed.
   TypeScriptDiagnosticsReported bool `json:"typeScriptDiagnosticsReported,omitempty"`
+
+  // Linked check adapters report the same workspace observations as a
+  // standalone check. The launcher uses them for delegation and watching.
+  WorkspaceOwner   string            `json:"workspaceOwner,omitempty"`
+  WorkspaceConfigs []string          `json:"workspaceConfigs,omitempty"`
+  WorkspaceInputs  map[string]string `json:"workspaceInputs,omitempty"`
 }
 
 // checkServeState owns at most one resident Program and the answer it gave.
@@ -80,6 +94,13 @@ type checkServeState struct {
   settings buildSettings
   outDir   string
   session  *driver.Session
+  // retired is the session apply dropped. The next load takes its unchanged
+  // parsed files and incremental diagnostics, then closes it.
+  retired *driver.Session
+
+  // analysis caches per-file typia transform diagnostics and the reverse
+  // reference graph across incremental updates of the resident Program.
+  analysis *typiaAnalysisCache
 
   // answer is the response for the resident generation. A cycle that applies
   // no change returns it, so the checker that served typia's type queries
@@ -99,20 +120,21 @@ type checkServeState struct {
 // Each response holds what one-shot `check` prints and returns for the same
 // files. A known changed source is applied to the resident Program through
 // driver.Session; an unknown path, an unreadable change or an invalidation
-// loads it again. Exit status 2 reports a startup, read or response-write
-// failure; check failures travel in each response.
+// loads it again, lending unchanged parsed files from the retired session.
+// Exit status 2 reports a startup, read or response-write failure; check
+// failures travel in each response.
 //
 // Membership comes from Session.Contains, which runs no linked hook, and
 // updates go through the upstream UpdateProgram. The state holds at most one
-// Program, its overlay of applied edits and one answer; invalidation, reload
-// and stream end close the Program. Request and response buffers are per line,
-// without a byte cap.
+// Program, its overlay of applied edits, its per-file analysis cache and one
+// answer; invalidation, reload and stream end close the Program. Request and
+// response buffers are per line, without a byte cap.
 func runCheckServe(in io.Reader, out io.Writer, args []string) int {
   flags, ok := parseBuildFlags("check-serve", args)
   if !ok {
     return 2
   }
-  if flags.observationsPath != "" || flags.provenancePath != "" {
+  if flags.observationsPath != "" || flags.checkObservationsPath != "" || flags.provenancePath != "" {
     fmt.Fprintln(stderr, "ttsc-typia check-serve: private result paths belong to a one-shot build")
     return 2
   }
@@ -132,15 +154,18 @@ func runCheckServe(in io.Reader, out io.Writer, args []string) int {
   }
   state := &checkServeState{settings: settings, outDir: flags.outDir}
   defer state.close()
+  memory := residentmemory.New(nil, residentmemory.IdlePeriod)
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
+      memory.BeforeRequest()
       if err := encoder.Encode(state.handle(line)); err != nil {
         fmt.Fprintf(stderr, "ttsc-typia check-serve: write error: %v\n", err)
         return 2
       }
+      memory.AfterAnswer()
     }
     if readErr != nil {
       if readErr != io.EOF {
@@ -157,7 +182,39 @@ func (s *checkServeState) close() {
     _ = s.session.Close()
     s.session = nil
   }
+  s.closeRetired()
   s.answer = nil
+  s.analysis = nil
+}
+
+// retire drops the resident Program for a fresh load that may still take its
+// unchanged files and incremental diagnostics.
+func (s *checkServeState) retire() {
+  if s.session != nil {
+    s.closeRetired()
+    s.retired = s.session
+    s.session = nil
+  }
+  s.answer = nil
+  s.analysis = nil
+}
+
+func (s *checkServeState) closeRetired() {
+  if s.retired != nil {
+    _ = s.retired.Close()
+    s.retired = nil
+  }
+}
+
+func (s *checkServeState) sourceFile(absPath string) *shimast.SourceFile {
+  if s.session == nil || absPath == "" {
+    return nil
+  }
+  prog := s.session.Program()
+  if prog == nil || prog.TSProgram == nil {
+    return nil
+  }
+  return prog.TSProgram.GetSourceFile(shimtspath.ToRootedFilePath(absPath, prog.TSProgram.GetCurrentDirectory()))
 }
 
 // handle answers one request line; a panic drops the resident Program.
@@ -189,11 +246,15 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
 // member and not a declared external input, or a change that cannot be read.
 func (s *checkServeState) apply(req checkServeRequest) bool {
   if req.Invalidate {
-    s.close()
+    s.retire()
     return false
   }
   if s.session == nil {
     return false
+  }
+  if len(req.External) != 0 {
+    s.answer = nil
+    s.session.Program().InvalidateLinkedDiagnostics()
   }
   external := map[string]struct{}{}
   for _, location := range req.External {
@@ -205,7 +266,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
     if err != nil {
-      s.close()
+      s.retire()
       return false
     }
     resolved = filepath.Clean(resolved)
@@ -213,21 +274,32 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       if _, declared := external[resolved]; declared {
         continue
       }
-      s.close()
+      s.retire()
       return false
     }
     content, err := os.ReadFile(resolved)
     if err != nil {
-      s.close()
+      s.retire()
       return false
     }
     s.answer = nil
+    oldFile := s.sourceFile(resolved)
+    oldGlobal := oldFile != nil && shimcompiler.FileAffectsGlobalScope(oldFile)
     if s.session.Apply(resolved, string(content)) {
       s.updates++
+      newFile := s.sourceFile(resolved)
+      if oldFile != newFile {
+        if oldGlobal || newFile == nil || shimcompiler.FileAffectsGlobalScope(newFile) {
+          s.analysis = nil
+        } else if s.analysis != nil {
+          s.analysis.markChanged(newFile.Path())
+        }
+      }
     } else {
       // UpdateProgram reconstructed the Program: a real load, not a reuse.
       s.loads++
       reused = false
+      s.analysis = nil
     }
   }
   return reused
@@ -251,11 +323,17 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     prog = s.session.Program()
   } else {
     overlay = driver.NewOverlayFS(driver.DefaultFS())
-    loaded, status := loadTypiaProgram(s.settings, driver.LoadProgramOptions{
-      ForceNoEmit: true,
-      OutDir:      s.outDir,
-      FS:          overlay,
-    }, &errOut)
+    loadOptions := driver.LoadProgramOptions{
+      ForceNoEmit:            true,
+      OutDir:                 s.outDir,
+      FS:                     overlay,
+      IncrementalDiagnostics: true,
+    }
+    if s.retired != nil {
+      loadOptions.LendFrom = s.retired.Program()
+    }
+    loaded, status := loadTypiaProgram(s.settings, loadOptions, &errOut)
+    s.closeRetired()
     if status != 0 {
       if loaded != nil {
         _ = loaded.Close()
@@ -275,7 +353,10 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   }
   status := reportTypiaProgramDiagnostics(prog, s.settings.cwd, &errOut)
   if status == 0 {
-    status = analyzeTypiaProgram(prog, s.settings, &out, &errOut)
+    if s.analysis == nil && !prog.HasLinkedProgramPlugins() {
+      s.analysis = newTypiaAnalysisCache()
+    }
+    status = analyzeTypiaProgramWithCache(prog, s.settings, s.analysis, &out, &errOut)
   }
   response := checkServeResponse{
     Status:                        status,
@@ -284,6 +365,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     ProgramFiles:                  programFileNames(prog),
     TypeScriptDiagnosticsReported: true,
   }
+  response.WorkspaceOwner, response.WorkspaceConfigs, response.WorkspaceInputs = prog.LinkedWorkspaceChecks()
   response.Telemetry.Reused = reused
   // ApplyLinkedPlugins is latched per Program: after an analysis it returns
   // that outcome, and after failing Program diagnostics it only settles the
@@ -296,6 +378,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     if s.session == nil {
       s.session = driver.NewSessionFromProgram(s.settings.cwd, overlay, prog)
     }
+    response.Telemetry.IncrementalDiagnostics = prog.IncrementalDiagnostics()
     answer := response
     s.answer = &answer
   }

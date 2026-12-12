@@ -35,7 +35,10 @@ func TestBuildEmitHookObservations(t *testing.T) {
       root := buildAtomicityProject(t, false)
       external := filepath.Join(root, "external.txt")
       buildObservationWrite(t, external, "consumed\n")
-      payload, _ := json.Marshal([]driver.PluginEntry{{Name: "observation-test", Stage: "transform", Config: map[string]any{"mode": mode}}})
+      payload, _ := json.Marshal([]driver.PluginEntry{
+        {Name: "linked-check-probe", Stage: "transform"},
+        {Name: "observation-test", Stage: "transform", Config: map[string]any{"mode": mode}},
+      })
       t.Setenv(driver.LinkedPluginsEnv, string(payload))
       observed, proof := filepath.Join(root, "observations.json"), filepath.Join(root, "provenance.json")
       _, errors, code := ttscTypiaTestCapture(func() int {

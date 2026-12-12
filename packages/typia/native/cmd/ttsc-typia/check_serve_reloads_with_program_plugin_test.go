@@ -32,7 +32,10 @@ func TestCheckServeReloadsWithProgramPlugin(t *testing.T) {
   typiaCheckWrite(t, main, typiaCheckValidSource)
   // buildObservationPlugin consumes this file on every application.
   typiaCheckWrite(t, filepath.Join(root, "external.txt"), "consumed\n")
-  payload, _ := json.Marshal([]driver.PluginEntry{{Name: "observation-test", Stage: "transform", Config: map[string]any{"mode": "complete"}}})
+  payload, _ := json.Marshal([]driver.PluginEntry{
+    {Name: "linked-check-probe", Stage: "transform"},
+    {Name: "observation-test", Stage: "transform", Config: map[string]any{"mode": "complete"}},
+  })
   t.Setenv(driver.LinkedPluginsEnv, string(payload))
   args := []string{"--tsconfig=" + filepath.Join(root, "tsconfig.json"), "--cwd=" + root}
   serve := startCheckServe(t, args)
