@@ -23,8 +23,10 @@ import (
 //
 // Soundness relies on four guards:
 //  1. A full reload, a reconstructed Program (`Session.Apply == false`), a
-//     linked ProgramPlugin, or any edit to a file where FileAffectsGlobalScope
-//     is true (before or after the edit) discards the cache completely.
+//     linked ProgramPlugin, or any edit to a file where
+//     `fileAffectsProgramWideTypes` is true (global scope, module
+//     augmentations, or ambient string-literal module declarations — before or
+//     after the edit) discards the cache completely.
 //  2. Pending changed paths accumulate across cycles whose TypeScript
 //     diagnostics failed before analysis ran, so a later clean cycle still
 //     re-analyzes every file affected by earlier edits.
@@ -37,12 +39,33 @@ import (
 //     the Program graph).
 type typiaAnalysisCache struct {
   initialized       bool
-  entries           map[shimtspath.Path]typiaCachedFileAnalysis
-  pendingChanged    map[shimtspath.Path]struct{}
-  wholeProgramFiles map[shimtspath.Path]struct{}
-  reverseRefs       map[shimtspath.Path][]shimtspath.Path
+  entries           map[shimtspath.PathKey]typiaCachedFileAnalysis
+  pendingChanged    map[shimtspath.PathKey]struct{}
+  wholeProgramFiles map[shimtspath.PathKey]struct{}
+  reverseRefs       map[shimtspath.PathKey][]shimtspath.PathKey
   refsBuilt         bool
   analyzedLastRun   int
+}
+
+// fileAffectsProgramWideTypes reports whether editing file can alter types
+// observed by files that do not transitively reference it.
+func fileAffectsProgramWideTypes(file *shimast.SourceFile) bool {
+  if file == nil {
+    return false
+  }
+  if shimcompiler.FileAffectsGlobalScope(file) || len(file.ModuleAugmentations) > 0 {
+    return true
+  }
+  if file.Statements != nil {
+    for _, stmt := range file.Statements.Nodes {
+      if stmt != nil && stmt.Kind == shimast.KindModuleDeclaration {
+        if name := stmt.Name(); name != nil && name.Kind == shimast.KindStringLiteral {
+          return true
+        }
+      }
+    }
+  }
+  return false
 }
 
 type typiaCachedFileAnalysis struct {
@@ -52,18 +75,18 @@ type typiaCachedFileAnalysis struct {
 
 func newTypiaAnalysisCache() *typiaAnalysisCache {
   return &typiaAnalysisCache{
-    entries:           map[shimtspath.Path]typiaCachedFileAnalysis{},
-    pendingChanged:    map[shimtspath.Path]struct{}{},
-    wholeProgramFiles: map[shimtspath.Path]struct{}{},
+    entries:           map[shimtspath.PathKey]typiaCachedFileAnalysis{},
+    pendingChanged:    map[shimtspath.PathKey]struct{}{},
+    wholeProgramFiles: map[shimtspath.PathKey]struct{}{},
   }
 }
 
-func (c *typiaAnalysisCache) markChanged(path shimtspath.Path) {
+func (c *typiaAnalysisCache) markChanged(path shimtspath.PathKey) {
   if c == nil || path == "" {
     return
   }
   if c.pendingChanged == nil {
-    c.pendingChanged = map[shimtspath.Path]struct{}{}
+    c.pendingChanged = map[shimtspath.PathKey]struct{}{}
   }
   c.pendingChanged[path] = struct{}{}
 }
@@ -72,14 +95,14 @@ func (c *typiaAnalysisCache) ensureReverseRefs(program *shimcompiler.Program) {
   if c.refsBuilt || program == nil {
     return
   }
-  c.reverseRefs = map[shimtspath.Path][]shimtspath.Path{}
+  c.reverseRefs = map[shimtspath.PathKey][]shimtspath.PathKey{}
   for _, file := range program.SourceFiles() {
     if file == nil || strings.HasPrefix(string(file.FileName()), "bundled:///") {
       continue
     }
-    importer := file.Path()
+    importer := shimcompiler.ProgramPathKey(program, file.FileName())
     for _, raw := range shimcompiler.GetReferencedFilePaths(program, file) {
-      target := shimtspath.Path(raw)
+      target := shimtspath.PathKey(raw)
       if target == "" || target == importer {
         continue
       }
@@ -89,10 +112,10 @@ func (c *typiaAnalysisCache) ensureReverseRefs(program *shimcompiler.Program) {
   c.refsBuilt = true
 }
 
-func (c *typiaAnalysisCache) affectedFiles(prog *driver.Program, files []*shimast.SourceFile) map[shimtspath.Path]bool {
-  affected := map[shimtspath.Path]bool{}
-  queue := make([]shimtspath.Path, 0, len(c.pendingChanged))
-  enqueue := func(path shimtspath.Path) {
+func (c *typiaAnalysisCache) affectedFiles(prog *driver.Program, files []*shimast.SourceFile) map[shimtspath.PathKey]bool {
+  affected := map[shimtspath.PathKey]bool{}
+  queue := make([]shimtspath.PathKey, 0, len(c.pendingChanged))
+  enqueue := func(path shimtspath.PathKey) {
     if path == "" || affected[path] {
       return
     }
@@ -103,7 +126,7 @@ func (c *typiaAnalysisCache) affectedFiles(prog *driver.Program, files []*shimas
     enqueue(path)
   }
   for _, file := range files {
-    path := file.Path()
+    path := shimcompiler.ProgramPathKey(prog.TSProgram, file.FileName())
     cached, ok := c.entries[path]
     if !ok || cached.file != file {
       enqueue(path)
@@ -194,14 +217,14 @@ func analyzeTypiaProgramWithCache(
       nativetransform.Transform(prog, &settings.transformOptions, extras, shimprinter.NewEmitContext())(file)
     }
   } else {
-    var affected map[shimtspath.Path]bool
+    var affected map[shimtspath.PathKey]bool
     if cache.initialized {
       affected = cache.affectedFiles(prog, files)
     }
     analyzed := 0
-    present := make(map[shimtspath.Path]struct{}, len(files))
+    present := make(map[shimtspath.PathKey]struct{}, len(files))
     for _, file := range files {
-      path := file.Path()
+      path := shimcompiler.ProgramPathKey(prog.TSProgram, file.FileName())
       present[path] = struct{}{}
       if !cache.initialized || affected[path] {
         fileDiags := []typiaTransformDiagnostic{}

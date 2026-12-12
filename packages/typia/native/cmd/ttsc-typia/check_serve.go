@@ -284,15 +284,15 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
     }
     s.answer = nil
     oldFile := s.sourceFile(resolved)
-    oldGlobal := oldFile != nil && shimcompiler.FileAffectsGlobalScope(oldFile)
+    oldGlobal := fileAffectsProgramWideTypes(oldFile)
     if s.session.Apply(resolved, string(content)) {
       s.updates++
       newFile := s.sourceFile(resolved)
       if oldFile != newFile {
-        if oldGlobal || newFile == nil || shimcompiler.FileAffectsGlobalScope(newFile) {
+        if oldGlobal || newFile == nil || fileAffectsProgramWideTypes(newFile) {
           s.analysis = nil
         } else if s.analysis != nil {
-          s.analysis.markChanged(newFile.Path())
+          s.analysis.markChanged(shimcompiler.ProgramPathKey(s.session.Program().TSProgram, newFile.FileName()))
         }
       }
     } else {
