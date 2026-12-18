@@ -32,13 +32,16 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Nil, declaration and source inputs give guard negatives and one injection positive.
 // @evidence contracts/testing.md#execution-ownership The typia_native_internal Go command (go -C packages/typia/test test -tags typia_native_internal ../native/...) runs this same-package Test function in process. The tagged test parses in-memory sources with the typescript-go parser, with no filesystem fixture or process.
 func TestFileTransformerCoverage(t *testing.T) {
-  file := shimparser.ParseSourceFile(
-    shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePath(filepath.ToSlash(filepath.Join(t.TempDir(), "file.ts")))},
-    `"use strict";
+  parse := func() *shimast.SourceFile {
+    return shimparser.ParseSourceFile(
+      shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePath(filepath.ToSlash(filepath.Join(t.TempDir(), "file.ts")))},
+      `"use strict";
 export const value = 1;
 `,
-    shimcore.ScriptKindTS,
-  )
+      shimcore.ScriptKindTS,
+    )
+  }
+  file := parse()
   if file == nil {
     t.Fatal("source file parse failed")
   }
@@ -49,9 +52,14 @@ export const value = 1;
   if transformer(nil) != nil {
     t.Fatal("nil source file should remain nil")
   }
-  declFile := *file
+  // A source node embeds atomic state, so the declaration twin is parsed afresh
+  // rather than copied from file.
+  declFile := parse()
+  if declFile == nil {
+    t.Fatal("declaration twin parse failed")
+  }
   declFile.IsDeclarationFile = true
-  if transformer(&declFile) != &declFile {
+  if transformer(declFile) != declFile {
     t.Fatal("declaration file should remain unchanged")
   }
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})

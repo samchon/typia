@@ -234,9 +234,7 @@ func protobufDecodeProgrammer_write_object_function_body(props protobufDecodePro
       Metadata: property.Value,
     })...)
   }
-  clauses = append(clauses, f.NewCaseOrDefaultClause(
-    shimast.KindDefaultClause,
-    nil,
+  clauses = append(clauses, f.NewDefaultClause(
     f.NewNodeList([]*shimast.Node{
       f.NewExpressionStatement(protobufDecodeProgrammer_callReader("skipType", []*shimast.Node{
         protobufDecodeProgrammer_bitwise_and(f.NewIdentifier(props.Tag), nativefactories.ExpressionFactory.Number(7, props.Context.Emit), props.Context.Emit),
@@ -590,8 +588,7 @@ func protobufDecodeProgrammer_caseClause(index int, title string, statements []*
   }
   body = append(body, statements...)
   body = append(body, f.NewBreakStatement(nil))
-  return f.NewCaseOrDefaultClause(
-    shimast.KindCaseClause,
+  return f.NewCaseClause(
     nativefactories.ExpressionFactory.Number(index, emit),
     f.NewNodeList(body),
   )
