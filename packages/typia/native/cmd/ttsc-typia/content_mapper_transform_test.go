@@ -1,5 +1,3 @@
-//go:build ttsc_typescript_7_1
-
 package main
 
 import (
@@ -27,7 +25,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Invokes runBuild with its real LoadProgram path, requires the compiler permission diagnostic and no mapper log without the flag, then checks validator string-property guards and schema literals for two mapped column names and observes closeProject after each build.
 // @evidence contracts/testing.md#independent-expectations The fixture mapper declares one string column named by query.sql. TypeScript's external-code permission gate supplies TS18068; the authored column and string type determine the required validator guard and schema properties independently of typia output.
 // @evidence contracts/testing.md#distinguishing-cases Denied execution must not start the mapper. Allowed name and label builds must retain their own column and reject the old column's validator shape. Every allowed build must close its project. Runtime positive, missing-property and wrong-type verdicts belong to the companion CLI consumer case.
-// @evidence contracts/testing.md#execution-ownership The tagged Go command test executes only on the 7.1 target through test:go:7.1. It invokes the command in process and starts a real Node mapper because flag inheritance, mapped declarations and Program.Close cannot be proved by a fake host.
+// @evidence contracts/testing.md#execution-ownership The native Go population runs this command test through test:go:native. It invokes the command in process and starts a real Node mapper because flag inheritance, mapped declarations and Program.Close cannot be proved by a fake host.
 // @evidence contracts/e2e.md#necessary-boundary The compiler must start the real framed-JSON-RPC mapper, pass its declarations to the native transformer, and close it after the command; a direct metadata unit cannot verify that connection.
 // @evidence contracts/e2e.md#shared-execution One fixture and mapper implementation serve the permission control and both column states. Fresh Programs are necessary to observe changed external input and separate lifetimes, while declaration dependencies are shared by the existing fixture helper.
 // @evidence contracts/e2e.md#state-isolation-and-reuse-validity The fixture owns its SQL, outputs and mapper log; each command closes its Program before the next column is written. t.Setenv restores the inherited flags and test cleanup removes only this writable fixture.

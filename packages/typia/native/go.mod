@@ -2,7 +2,7 @@ module github.com/samchon/typia/packages/typia/native
 
 go 1.26
 
-// The supported ttsc floor (>= 0.40.0, including IncrementalDiagnostics,
+// The supported ttsc floor (>= 0.41.0 on TypeScript 7.1, including IncrementalDiagnostics,
 // LendFrom, InvalidateLinkedDiagnostics, LinkedWorkspaceChecks,
 // driver/residentmemory, and preservesCheckSources)
 // is enforced through typia's package.json peerDependency, not here: ttsc builds

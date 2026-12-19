@@ -13,7 +13,6 @@
     "test:go": "pnpm run test:go:public && pnpm run test:go:native",
     "test:go:public": "go -C packages/typia/test test ./...",
     "test:go:native": "go -C packages/typia/test test ../native/...",
-    "test:go:7.1": "node scripts/test-go-7-1.cjs",
     "test:go:race": "go -C packages/typia/test test -race -count=1 -timeout=30m -run ^TestDistinctProgramsConcurrentEmit$ ../native/cmd/ttsc-typia",
     "test:toolchain": "pnpm run test:go",
     "package:prepare": "pnpm run build && node .github/workflows/release-guard.cjs validate-build-output",
@@ -78,7 +77,6 @@
     "prettier": "^3.8.1",
     "prettier-plugin-jsdoc": "^1.8.0",
     "ttsc": "catalog:samchon",
-    "typescript": "catalog:typescript",
-    "yaml": "catalog:utils"
+    "typescript": "catalog:typescript"
   }
 }
