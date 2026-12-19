@@ -155,7 +155,7 @@ func iterate_metadata_sort_object_covers(
   x *schemametadata.MetadataObjectType,
   y *schemametadata.MetadataObjectType,
 ) bool {
-  if x == nil || y == nil || len(x.Properties) < len(y.Properties) {
+  if x == nil || y == nil || len(x.Properties) <= len(y.Properties) {
     return false
   }
   return iterate_metadata_sort_object_keys(cache, x).Signature ==
