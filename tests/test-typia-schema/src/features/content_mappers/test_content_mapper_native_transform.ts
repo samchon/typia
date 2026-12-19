@@ -17,11 +17,11 @@ import path from "node:path";
  * @evidence contracts/testing.md#behavioral-verification Runs the installed ttsc launcher and executes its generated JavaScript module through the existing ttsx runtime so workspace TypeScript dependencies resolve. Asserts concrete validator verdicts, string-property schema shape, the denied external-code diagnostic and closeProject notifications.
  * @evidence contracts/testing.md#independent-expectations The fixture mapper declares exactly the SQL-named string property. Authored valid, missing, number and old-column objects supply independent positive and negative inputs; JSON Schema properties and required follow that declaration.
  * @evidence contracts/testing.md#distinguishing-cases The same project transitions from denied execution to name and label columns. Each allowed result accepts its current string column and rejects empty, wrong-type and stale rows; every completed compile must close its mapper project.
- * @evidence contracts/testing.md#execution-ownership DynamicExecutor discovers this E2E case in the ordinary schema feature population on both compiler lines. TypeScript 7.0 proves mapped modules are unavailable; the 7.1 CI population additionally executes permitted mapped validators and schemas.
- * @evidence contracts/e2e.md#necessary-boundary The installed CLI must select the 7.1 compiler, forward permission to typia's native plugin and emit validators whose runtime decisions retain the mapper declarations; direct factory calls cannot verify those connections.
+ * @evidence contracts/testing.md#execution-ownership DynamicExecutor discovers this E2E case in the ordinary schema feature population, which executes the denied control and the permitted mapped validators and schemas.
+ * @evidence contracts/e2e.md#necessary-boundary The installed CLI must forward permission to typia's native plugin and emit validators whose runtime decisions retain the mapper declarations; direct factory calls cannot verify those connections.
  * @evidence contracts/e2e.md#shared-execution One isolated consumer fixture and the workspace's shared content-keyed plugin binary serve all cases. Fresh CLI launches distinguish permission and changed SQL inputs; no package reinstall or binary rebuild is performed per assertion.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A test-owned directory beside the workspace dependencies contains SQL, mapper, logs and outputs. Each CLI exits before mutation; logs reset per allowed state and finally removes the owned directory even after failure.
- * @evidence contracts/e2e.md#preserved-coverage This new CLI case owns executable positive and negative validator verdicts and mapped schema assertions; the tagged Go companion retains the native command's independent inherited-flag and close checks.
+ * @evidence contracts/e2e.md#preserved-coverage This new CLI case owns executable positive and negative validator verdicts and mapped schema assertions; the native Go companion retains the native command's independent inherited-flag and close checks.
  */
 export const test_content_mapper_native_transform = (): void => {
   const root = fs.mkdtempSync(path.join(process.cwd(), ".content-mapper-"));
@@ -75,11 +75,6 @@ export const test_content_mapper_native_transform = (): void => {
     if (denied.error) throw denied.error;
     assert.notEqual(denied.status, 0);
     assert.equal(fs.existsSync(log), false);
-    const version: string = require("typescript/package.json").version;
-    if (version.startsWith("7.0.")) {
-      assert.match(denied.stdout + denied.stderr, /TS2307|TS5023/);
-      return;
-    }
     assert.match(denied.stdout + denied.stderr, /TS18068/);
     let previous = "";
     for (const column of ["name", "label"]) {

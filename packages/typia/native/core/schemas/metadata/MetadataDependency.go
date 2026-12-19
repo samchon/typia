@@ -969,13 +969,12 @@ func metadataDependency_touchPath(
 // stops the walk at the module already reported, which loses no edge: the
 // terminus is resolved separately by the checker.
 func metadataDependency_exported(module *nativeast.Symbol, declaration *nativeast.Node) *nativeast.Symbol {
-  if nativeast.SymbolExportsOf(module) == nil {
-    return nil
-  }
+  // Get reads a nil table as empty, so a module without exports yields nil.
+  exports := nativeast.SymbolExportsOf(module)
   switch declaration.Kind {
   case nativeast.KindImportClause:
     // ast.InternalSymbolNameDefault, which the shim does not re-export.
-    return nativeast.SymbolExportsOf(module)["default"]
+    return exports.Get("default")
   case nativeast.KindImportSpecifier, nativeast.KindExportSpecifier:
     name := declaration.PropertyNameOrName()
     if name == nil {
@@ -983,7 +982,7 @@ func metadataDependency_exported(module *nativeast.Symbol, declaration *nativeas
     }
     switch name.Kind {
     case nativeast.KindIdentifier, nativeast.KindStringLiteral:
-      return nativeast.SymbolExportsOf(module)[name.Text()]
+      return exports.Get(name.Text())
     }
   }
   return nil
@@ -1009,7 +1008,8 @@ func metadataDependency_local(declaration *nativeast.Node) *nativeast.Symbol {
   if locals == nil {
     return nil
   }
-  return locals.Locals[name.Text()]
+  // Get reads a nil table as empty, as indexing a nil map did.
+  return locals.Locals.Get(name.Text())
 }
 
 // metadataDependency_moduleSpecifier returns the module specifier of the

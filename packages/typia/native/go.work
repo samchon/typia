@@ -4,14 +4,18 @@ use (
 	.
 	../../../../ttsc/packages/ttsc
 	../../../../ttsc/packages/ttsc/shim/ast
+	../../../../ttsc/packages/ttsc/shim/astnav
 	../../../../ttsc/packages/ttsc/shim/bundled
 	../../../../ttsc/packages/ttsc/shim/checker
 	../../../../ttsc/packages/ttsc/shim/compiler
 	../../../../ttsc/packages/ttsc/shim/core
 	../../../../ttsc/packages/ttsc/shim/diagnosticwriter
+	../../../../ttsc/packages/ttsc/shim/lsp
 	../../../../ttsc/packages/ttsc/shim/parser
 	../../../../ttsc/packages/ttsc/shim/printer
 	../../../../ttsc/packages/ttsc/shim/scanner
+	../../../../ttsc/packages/ttsc/shim/stringutil
+	../../../../ttsc/packages/ttsc/shim/transformers
 	../../../../ttsc/packages/ttsc/shim/tsoptions
 	../../../../ttsc/packages/ttsc/shim/tspath
 	../../../../ttsc/packages/ttsc/shim/vfs
@@ -19,4 +23,26 @@ use (
 	../../../../ttsc/packages/ttsc/shim/vfs/osvfs
 )
 
-replace github.com/samchon/ttsc/packages/ttsc v0.0.0 => ../../../../ttsc/packages/ttsc
+// The facades under ttsc/shim keep the shim module paths typia imports and
+// alias the bridges under ttsc/bridge, which reach TypeScript 7.1.
+replace (
+	github.com/microsoft/TypeScript/tsc/shim/ast => ../../../../ttsc/packages/ttsc/bridge/ast
+	github.com/microsoft/TypeScript/tsc/shim/astnav => ../../../../ttsc/packages/ttsc/bridge/astnav
+	github.com/microsoft/TypeScript/tsc/shim/bundled => ../../../../ttsc/packages/ttsc/bridge/bundled
+	github.com/microsoft/TypeScript/tsc/shim/checker => ../../../../ttsc/packages/ttsc/bridge/checker
+	github.com/microsoft/TypeScript/tsc/shim/compiler => ../../../../ttsc/packages/ttsc/bridge/compiler
+	github.com/microsoft/TypeScript/tsc/shim/core => ../../../../ttsc/packages/ttsc/bridge/core
+	github.com/microsoft/TypeScript/tsc/shim/diagnosticwriter => ../../../../ttsc/packages/ttsc/bridge/diagnosticwriter
+	github.com/microsoft/TypeScript/tsc/shim/lsp => ../../../../ttsc/packages/ttsc/bridge/lsp
+	github.com/microsoft/TypeScript/tsc/shim/parser => ../../../../ttsc/packages/ttsc/bridge/parser
+	github.com/microsoft/TypeScript/tsc/shim/printer => ../../../../ttsc/packages/ttsc/bridge/printer
+	github.com/microsoft/TypeScript/tsc/shim/scanner => ../../../../ttsc/packages/ttsc/bridge/scanner
+	github.com/microsoft/TypeScript/tsc/shim/stringutil => ../../../../ttsc/packages/ttsc/bridge/stringutil
+	github.com/microsoft/TypeScript/tsc/shim/transformers => ../../../../ttsc/packages/ttsc/bridge/transformers
+	github.com/microsoft/TypeScript/tsc/shim/tsoptions => ../../../../ttsc/packages/ttsc/bridge/tsoptions
+	github.com/microsoft/TypeScript/tsc/shim/tspath => ../../../../ttsc/packages/ttsc/bridge/tspath
+	github.com/microsoft/TypeScript/tsc/shim/vfs => ../../../../ttsc/packages/ttsc/bridge/vfs
+	github.com/microsoft/TypeScript/tsc/shim/vfs/cachedvfs => ../../../../ttsc/packages/ttsc/bridge/vfs/cachedvfs
+	github.com/microsoft/TypeScript/tsc/shim/vfs/osvfs => ../../../../ttsc/packages/ttsc/bridge/vfs/osvfs
+	github.com/samchon/ttsc/packages/ttsc v0.0.0 => ../../../../ttsc/packages/ttsc
+)
