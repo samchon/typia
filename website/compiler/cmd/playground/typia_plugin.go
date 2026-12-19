@@ -36,6 +36,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/wasm/host"
@@ -158,7 +159,8 @@ func runTypiaBuild(args []string, stdout io.Writer, stderr io.Writer) int {
   }
   if shouldEmit {
     emitted := []string{}
-    writeFile := shimcompiler.WriteFile(func(fileName, text string, _ *shimcompiler.WriteFileData) error {
+    writeFile := shimcompiler.WriteFile(func(name shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+      fileName := string(name)
       emitted = append(emitted, fileName)
       return driver.DefaultWriteFile(fileName, text)
     })
@@ -262,8 +264,8 @@ func runTypiaTransform(args []string, stdout io.Writer, stderr io.Writer) int {
   // emitted JS file.
   var captured string
   found := false
-  writeFile := shimcompiler.WriteFile(func(fileName, text string, _ *shimcompiler.WriteFileData) error {
-    if sameTypiaSourceStem(absFile, fileName) {
+  writeFile := shimcompiler.WriteFile(func(name shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+    if sameTypiaSourceStem(absFile, string(name)) {
       captured = text
       found = true
     }
@@ -300,7 +302,7 @@ func runTypiaTransformProject(
     if sf.IsDeclarationFile {
       continue
     }
-    key := typiaSourceFileKey(cwd, filepath.ToSlash(sf.FileName()))
+    key := typiaSourceFileKey(cwd, filepath.ToSlash(string(sf.FileName())))
     if filepath.IsAbs(key) || key == ".." || strings.HasPrefix(key, "../") {
       continue
     }
@@ -431,7 +433,7 @@ func typiaPlaygroundDiagFrom(diag *nativecontext.ITypiaDiagnostic) typiaPlaygrou
     out.Message = diag.Message
   }
   if diag.File != nil {
-    out.File = diag.File.FileName()
+    out.File = string(diag.File.FileName())
     if diag.Start != nil && *diag.Start >= 0 {
       line, column := shimscanner.GetECMALineAndByteOffsetOfPosition(diag.File, *diag.Start)
       out.Line = line + 1
