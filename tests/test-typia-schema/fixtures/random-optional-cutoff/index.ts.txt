@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import typia, { IRandomGenerator } from "typia";
+
+interface IOwner {
+  next: IBridge | IDeepLeaf | IOwner;
+}
+interface IBridge {
+  optional?: IOwner;
+}
+interface IDeepLeaf {
+  nested: { value: string };
+}
+const strict = process.argv[2] === "true";
+const generator: Partial<IRandomGenerator> & { calls: number } = {
+  calls: 0,
+  pick<T>(this: { calls: number }, candidates: T[]): T {
+    return candidates[this.calls++ < 6 ? 2 : 1]!;
+  },
+  boolean: () => true,
+  string: () => "value",
+};
+const create = typia.createRandom<IOwner>(generator);
+for (let run = 0; run < 3; ++run) {
+  generator.calls = 0;
+  let node = run === 0 ? typia.random<IOwner>(generator) : create();
+  typia.assert<IOwner>(node);
+  let owners = 1;
+  while ("next" in node.next) {
+    node = node.next;
+    ++owners;
+  }
+  assert.equal(owners, 7, "finite union owner depth");
+  assert.equal(generator.calls, 6, "pre-cutoff choices");
+  assert.equal("nested" in node.next, false, "lower-ranked optional bridge");
+  const bridge = node.next as IBridge;
+  assert.equal(bridge.optional, undefined, "bridge must terminate");
+  assert.equal(Object.hasOwn(bridge, "optional"), !strict, "strict omission");
+}
+const early = typia.random<IOwner>({
+  pick: (candidates) => candidates[0]!,
+  boolean: () => false,
+});
+typia.assert<IOwner>(early);
+assert.equal("next" in early.next, false, "early bridge remains selectable");
+assert.equal("nested" in early.next, false, "early selection is unchanged");
+assert.equal((early.next as IBridge).optional, undefined, "early omission");
+
+// Tuple metadata does not mark this bridge as a recursive object.
+type ITuple = [ITuple | ITupleBridge];
+interface ITupleBridge {
+  optional?: ITuple;
+}
+const tupleGenerator = {
+  calls: 0,
+  pick<T>(this: { calls: number }, candidates: T[]): T {
+    return candidates[this.calls++ < 24 ? 0 : 1]!;
+  },
+  boolean: () => true,
+};
+const createTuple = typia.createRandom<ITuple>(tupleGenerator);
+for (let run = 0; run < 3; ++run) {
+  tupleGenerator.calls = 0;
+  const value =
+    run === 0 ? typia.random<ITuple>(tupleGenerator) : createTuple();
+  typia.assert<ITuple>(value);
+  let node: ITuple | ITupleBridge = value;
+  let tuples = 0;
+  while (Array.isArray(node)) {
+    ++tuples;
+    node = node[0];
+  }
+  assert.equal(tuples, 7, "tuple depth survives the optional bridge");
+  assert.equal(node.optional, undefined, "tuple bridge must terminate");
+  assert.equal(
+    Object.hasOwn(node, "optional"),
+    !strict,
+    "tuple strict omission",
+  );
+}
+
+interface IOptional {
+  next?: IOptional;
+}
+interface IExplicitUndefined {
+  next?: IExplicitUndefined | undefined;
+}
+interface INullable {
+  next?: INullable | null;
+  note?: string;
+}
+const include: Partial<IRandomGenerator> = {
+  pick: (candidates) => candidates[candidates.length - 1]!,
+  boolean: () => true,
+  string: () => "value",
+};
+const optionalFactory = typia.createRandom<IOptional>(include);
+const explicitFactory = typia.createRandom<IExplicitUndefined>(include);
+const nullableFactory = typia.createRandom<INullable>(include);
+for (let run = 0; run < 3; ++run) {
+  let optional =
+    run === 0 ? typia.random<IOptional>(include) : optionalFactory();
+  typia.assert<IOptional>(optional);
+  let optionalDepth = 1;
+  while (optional.next !== undefined) {
+    optional = optional.next;
+    ++optionalDepth;
+  }
+  assert.equal(optionalDepth, 7, "optional-only depth");
+  assert.equal(
+    Object.hasOwn(optional, "next"),
+    !strict,
+    "optional-only omission",
+  );
+
+  let explicit =
+    run === 0 ? typia.random<IExplicitUndefined>(include) : explicitFactory();
+  typia.assert<IExplicitUndefined>(explicit);
+  let explicitDepth = 1;
+  while (explicit.next !== undefined) {
+    explicit = explicit.next;
+    ++explicitDepth;
+  }
+  assert.equal(explicitDepth, 7, "explicit undefined depth");
+  assert.equal(
+    Object.hasOwn(explicit, "next"),
+    true,
+    "explicit undefined stays included",
+  );
+
+  let nullable =
+    run === 0 ? typia.random<INullable>(include) : nullableFactory();
+  typia.assert<INullable>(nullable);
+  let nullableDepth = 1;
+  while (nullable.next != null) {
+    assert.equal(nullable.note, "value", "unrelated optional property");
+    nullable = nullable.next;
+    ++nullableDepth;
+  }
+  assert.equal(nullableDepth, 7, "nullable depth");
+  assert.equal(nullable.next, null, "nullable escape retains priority");
+  assert.equal(
+    nullable.note,
+    "value",
+    "unrelated optional property beyond cutoff",
+  );
+}
